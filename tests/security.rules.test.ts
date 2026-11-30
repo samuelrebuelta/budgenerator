@@ -16,14 +16,24 @@ import {
   deleteDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { budgetRecord, sampleDocument, seedBudget, storedRoot, user } from './fixtures';
+import {
+  budgetRecord,
+  rulesFirestore,
+  sampleDocument,
+  seedBudget,
+  storedRoot,
+  user,
+} from './fixtures';
 import { buildSharedBudget } from '../src/entities/budget/model/publicBudget';
 import {
   contentOf,
   encodeContent,
   updateBusiness,
 } from '../src/entities/construction-document/model';
-import { saveStoredDocument } from '../src/entities/construction-document/api/storage';
+import {
+  deleteStoredDocument,
+  saveStoredDocument,
+} from '../src/entities/construction-document/api/storage';
 import { createBudgetAcceptanceApi } from '../src/entities/budget/api/acceptance';
 let env: RulesTestEnvironment;
 const firestoreEmulator = new URL(
@@ -52,14 +62,14 @@ beforeEach(async () => {
       email: 'budgenerator@gmail.com',
       accountData: { isAdmin: true, plan: 'premium' },
     });
-    await seedBudget(ctx.firestore(), 'alice', 'existing');
+    await seedBudget(rulesFirestore(ctx), 'alice', 'existing');
   });
 });
 const alice = () =>
-  env
-    .authenticatedContext('alice', { email: 'alice@example.test', email_verified: true })
-    .firestore();
-const bob = () => env.authenticatedContext('bob', { email: 'bob@example.test' }).firestore();
+  rulesFirestore(
+    env.authenticatedContext('alice', { email: 'alice@example.test', email_verified: true }),
+  );
+const bob = () => rulesFirestore(env.authenticatedContext('bob', { email: 'bob@example.test' }));
 const admin = () =>
   env.authenticatedContext('admin', { email: 'ops@example.test', admin: true }).firestore();
 const emailOnlyAdmin = () =>
@@ -172,7 +182,10 @@ describe('atomic creation and quota', () => {
     await env.withSecurityRulesDisabled(async (ctx) =>
       updateDoc(doc(ctx.firestore(), 'users', 'alice'), { totalBudgetsCreated: 3 }),
     );
-    await assertSucceeds(deleteDoc(doc(alice(), 'users', 'alice', 'budgets', 'existing')));
+    const db = alice();
+    await assertSucceeds(
+      deleteStoredDocument(db, doc(db, 'users', 'alice', 'budgets', 'existing')),
+    );
     await assertFails(createWithCount(alice(), 'alice', 'fourth', 4));
   });
   it('does not let legacy conversion releases create new free quota', async () => {
@@ -213,7 +226,7 @@ describe('atomic creation and quota', () => {
     await assertSucceeds(saveStoredDocument(db, ref, changed, 1));
     expect((await getDoc(ref)).data()).toMatchObject({ revision: 2, contentRevision: 2 });
     await expect(saveStoredDocument(db, ref, changed, 1)).rejects.toThrow(/otro dispositivo/);
-    await assertSucceeds(deleteDoc(ref));
+    await assertSucceeds(deleteStoredDocument(db, ref));
     await assertFails(updateDoc(ref, { clientName: 'Stale write', revision: 3 }));
   });
 });
@@ -318,7 +331,7 @@ describe('accepted budgets and projects', () => {
 });
 const company = { name: 'Demo', cif: '', address: '', phone: '', email: '' };
 function snapshot(ownerUid = 'alice', expiresAt = Date.now() + 86400000) {
-  return { ...buildSharedBudget(budgetRecord(), company, ownerUid), expiresAt };
+  return { ...buildSharedBudget(budgetRecord('existing'), company, ownerUid), expiresAt };
 }
 describe('individual public snapshots', () => {
   it('allows individual anonymous reads but rejects collection enumeration', async () => {

@@ -1,0 +1,40 @@
+{
+  "id": "legacy-fixture",
+  "info": {
+    "clientName": "Cliente sintético",
+    "address": "Dirección de prueba",
+    "date": "2026-11-07",
+    "budgetNumber": "P-0042"
+  },
+  "workItems": [
+    {
+      "id": "chapter-1",
+      "name": "Preparación",
+      "tasks": [
+        {
+          "id": "line-1",
+          "description": "Protección",
+          "quantity": 8.5,
+          "unit": "m2",
+          "price": 9.79
+        },
+        {
+          "id": "line-2",
+          "description": "Retirada",
+          "quantity": 2.5,
+          "unit": "ml",
+          "price": 10.755,
+          "cost": 4
+        }
+      ]
+    },
+    {
+      "id": "chapter-2",
+      "name": "Remates",
+      "tasks": [
+        { "id": "line-3", "description": "Limpieza", "quantity": 1, "unit": "unit", "price": 4.255 }
+      ]
+    }
+  ],
+  "createdAt": "2026-11-07T10:00:00.000Z"
+}
