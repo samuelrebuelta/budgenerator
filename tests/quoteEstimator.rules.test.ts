@@ -7,6 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
+import { rulesFirestore, seedBudget } from './fixtures';
 
 let env: RulesTestEnvironment;
 const firestoreEmulator = new URL(
@@ -42,7 +43,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (context) => {
-    const db = context.firestore();
+    const db = rulesFirestore(context);
     await setDoc(doc(db, 'users', 'alice'), { uid: 'alice' });
     await setDoc(doc(db, 'users', 'bob'), { uid: 'bob' });
     await setDoc(doc(db, 'users', 'alice', 'tariffCatalogs', 'main-v1'), {
@@ -74,8 +75,8 @@ beforeEach(async () => {
       consentAt: '2026-10-18T10:00:00.000Z',
       privacyPolicyUrl: 'https://example.test/privacy',
     });
-    await setDoc(doc(db, 'users', 'alice', 'budgets', 'budget-1'), { id: 'budget-1' });
-    await setDoc(doc(db, 'users', 'bob', 'budgets', 'budget-2'), { id: 'budget-2' });
+    await seedBudget(db, 'alice', 'budget-1', { sourceLeadId: 'lead-1' });
+    await seedBudget(db, 'bob', 'budget-2', { sourceLeadId: 'lead-1' });
   });
 });
 
@@ -152,7 +153,7 @@ describe('public estimator Firestore boundary', () => {
     await assertSucceeds(deleteDoc(ownLead));
   });
 
-  it('denies client lead creation and contact edits but allows linking its own budget', async () => {
+  it('denies client lead creation and contact edits but allows linking a reciprocal budget', async () => {
     const ownLead = doc(alice(), 'users', 'alice', 'leads', 'lead-1');
     await assertFails(setDoc(doc(alice(), 'users', 'alice', 'leads', 'forged'), { contact: {} }));
     await assertFails(updateDoc(ownLead, { contact: { name: 'Changed' } }));
