@@ -6,6 +6,7 @@
 // the last CI run on main is green and belongs to the commit being deployed.
 //
 // targets: comma-separated list of hosting, rules, indexes, functions, or "all".
+//          functions:deleteAccount is a standalone, production-only selector.
 // alias:   a key of .firebaserc ("default" = production, "staging" = staging).
 //
 // Guardrails, in order: known targets and project, clean Git tree, production only
@@ -26,6 +27,7 @@ const TARGETS = {
   indexes: 'firestore:indexes',
   functions: 'functions',
 };
+const DELETE_ACCOUNT = 'functions:deleteAccount';
 
 function fail(message) {
   console.error(`✖ ${message}`);
@@ -49,12 +51,32 @@ const firebaseFlags = args.filter((arg) => arg === '--force' || arg === '--non-i
 const requested = (args[0] ?? '').split(',').filter(Boolean);
 const aliasIndex = args.indexOf('--project');
 const alias = aliasIndex >= 0 ? args[aliasIndex + 1] : 'default';
+const deleteAccountOnly = args[0] === DELETE_ACCOUNT;
+if (
+  requested.length === 0 ||
+  (!deleteAccountOnly &&
+    requested.some((target) => target !== 'all' && !Object.hasOwn(TARGETS, target)))
+)
+  fail(
+    `Indica destinos válidos: ${Object.keys(TARGETS).join(', ')}, all o ${DELETE_ACCOUNT} solo.`,
+  );
+if (
+  deleteAccountOnly &&
+  (alias !== 'default' ||
+    args.slice(1).some((arg, index) => {
+      if (arg === '--project') return args[index + 2] !== 'default';
+      if (arg === 'default') return args[index] !== '--project';
+      return arg !== '--full-checks' && arg !== '--non-interactive';
+    }))
+)
+  fail(`${DELETE_ACCOUNT} solo admite el proyecto default y no admite --force.`);
 const targets = requested.includes('all') ? Object.keys(TARGETS) : requested;
-if (targets.length === 0 || targets.some((target) => !(target in TARGETS)))
-  fail(`Indica destinos válidos: ${Object.keys(TARGETS).join(', ')} o all.`);
+const includesFunctions = deleteAccountOnly || targets.includes('functions');
 
 const { projectId, mode } = await resolveProject(alias);
 const production = alias === 'default';
+if (deleteAccountOnly && projectId !== 'budgenerator')
+  fail(`${DELETE_ACCOUNT} solo se puede desplegar en budgenerator.`);
 console.log(`Destino: ${projectId} (${alias}); objetivos: ${targets.join(', ')}.`);
 
 // 1. Git state: never deploy uncommitted or unmerged code.
@@ -95,6 +117,8 @@ if (production) {
     }
   }
 }
+if (deleteAccountOnly && !ciMatchesHead)
+  fail(ciError ?? `${DELETE_ACCOUNT} exige la CI verde del SHA exacto de main.`);
 
 // 2. Legal texts: producción los publica tal cual. Aviso, no bloqueo: la app aún no está en
 // uso (decisión del propietario, 15-11-2026); volver a `fail` cuando haya usuarios reales.
@@ -120,11 +144,11 @@ if (ciMatchesHead && !fullChecks) {
   run('pnpm', ['format:check']);
   run('pnpm', ['test']);
   run('pnpm', ['test:rules:emulator']);
-  if (targets.includes('functions')) run('pnpm', ['test:notifications:emulator']);
+  if (includesFunctions) run('pnpm', ['test:notifications:emulator']);
 }
 if (ciError) fail(ciError);
 
-if (targets.includes('functions')) run('pnpm', ['build:functions']);
+if (includesFunctions) run('pnpm', ['build:functions']);
 if (env) {
   run('pnpm', ['build'], { env: { ...process.env, ...env } });
   const bundle = await verifyBundle(projectId, env);
@@ -132,7 +156,9 @@ if (env) {
 }
 
 // 5. Deploy.
-const only = targets.map((target) => TARGETS[target]).join(',');
+const only = deleteAccountOnly
+  ? DELETE_ACCOUNT
+  : targets.map((target) => TARGETS[target]).join(',');
 run('pnpm', [
   'exec',
   'firebase',
