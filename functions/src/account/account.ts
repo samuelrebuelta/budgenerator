@@ -4,6 +4,8 @@ import {
   Timestamp,
   type DocumentSnapshot,
 } from 'firebase-admin/firestore';
+import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
+import { requireRecentLogin } from '../core/auth.js';
 import { adminAuth, firestore } from '../core/firebase.js';
 import { logEvent, pseudonym } from '../core/observability.js';
 import { SHORT_LINK_COLLECTION } from '../quoteEstimator.js';
@@ -12,6 +14,12 @@ import {
   PRIVACY_NOTICE_OWNER_COLLECTION,
   findOwnerPrivacyNotice,
 } from '../privacyNotice.js';
+import {
+  deleteEnrolledReceiptAccount,
+  deletionPending,
+  isReceiptQaNamespace,
+  requireReceiptDeletionIdentity,
+} from './receiptDeletion.js';
 
 const BATCH_LIMIT = 400;
 
@@ -23,24 +31,41 @@ const PRIVATE_DEVICE_FIELDS = new Set([
   'registrationTokenHash',
 ]);
 
-async function deleteQuery(query: FirebaseFirestore.Query) {
+async function deleteQuery(query: FirebaseFirestore.Query, exactVersion = false) {
   let deleted = 0;
   for (;;) {
     const page = await query.limit(BATCH_LIMIT).get();
     if (page.empty) return deleted;
     const batch = firestore.batch();
-    for (const document of page.docs) batch.delete(document.ref);
+    for (const document of page.docs) {
+      if (exactVersion) batch.delete(document.ref, { lastUpdateTime: document.updateTime });
+      else batch.delete(document.ref);
+    }
     await batch.commit();
     deleted += page.size;
     if (page.size < BATCH_LIMIT) return deleted;
   }
 }
 
-async function deleteEstimatorTokens(uid: string) {
+async function deleteEstimatorTokens(uid: string, receiptQa: boolean) {
   const tokens = await firestore.collection('publicQuoteTokens').where('ownerUid', '==', uid).get();
   const link = await firestore.doc(`quoteEstimatorLinks/${uid}`).get();
   const linkedToken = link.get('token');
   const tokenIds = new Set(tokens.docs.map((document) => document.id));
+  if (receiptQa) {
+    // Never adopt a linked token that the owner query cannot attribute to this account.
+    if (link.exists && (typeof linkedToken !== 'string' || !tokenIds.has(linkedToken)))
+      throw deletionPending();
+    for (const token of tokens.docs) {
+      const batch = firestore.batch();
+      batch.delete(token.ref, { lastUpdateTime: token.updateTime });
+      batch.delete(firestore.doc(`quoteEstimateRateLimits/${token.id}`));
+      batch.delete(firestore.doc(`quoteLeadRateLimits/${token.id}`));
+      await batch.commit();
+    }
+    if (link.updateTime) await link.ref.delete({ lastUpdateTime: link.updateTime });
+    return tokenIds.size;
+  }
   if (typeof linkedToken === 'string') tokenIds.add(linkedToken);
   const writer = firestore.bulkWriter();
   for (const token of tokenIds) {
@@ -54,10 +79,12 @@ async function deleteEstimatorTokens(uid: string) {
 }
 
 /** Short link and hosted privacy notice: public documents created for the estimator. */
-async function deleteEstimatorSharing(uid: string) {
+async function deleteEstimatorSharing(uid: string, receiptQa: boolean) {
   const slugs = await deleteQuery(
     firestore.collection(SHORT_LINK_COLLECTION).where('ownerUid', '==', uid),
+    receiptQa,
   );
+  if (receiptQa) return { slugs, privacyNotice: false };
   const noticeId = await findOwnerPrivacyNotice(uid);
   if (noticeId) await firestore.doc(`${PRIVACY_NOTICE_COLLECTION}/${noticeId}`).delete();
   await firestore.doc(`${PRIVACY_NOTICE_OWNER_COLLECTION}/${uid}`).delete();
@@ -69,26 +96,70 @@ export interface DeleteAccountResult {
   authUserDeleted: boolean;
 }
 
-/**
- * Deletes every document that belongs to `uid` and finally the Auth user.
- * Idempotent: each step tolerates missing data, so a retry after a partial
- * failure completes the job. Auth is deleted last so the user can retry.
- */
-export async function deleteAccountData(uid: string): Promise<DeleteAccountResult> {
-  const subject = pseudonym(uid);
-  const tokens = await deleteEstimatorTokens(uid);
-  const sharing = await deleteEstimatorSharing(uid);
+async function sweepAccount(uid: string, receiptQa = false) {
+  // Hosted notices have no owner field to verify. They are outside the synthetic QA contract.
+  if (receiptQa && (await firestore.doc(`${PRIVACY_NOTICE_OWNER_COLLECTION}/${uid}`).get()).exists)
+    throw deletionPending();
+  const tokens = await deleteEstimatorTokens(uid, receiptQa);
+  const sharing = await deleteEstimatorSharing(uid, receiptQa);
   const sharedBudgets = await deleteQuery(
     firestore.collection('sharedBudgets').where('ownerUid', '==', uid),
+    receiptQa,
   );
   const pushIndexes = await deleteQuery(
     firestore.collection('pushInstallationIndex').where('uid', '==', uid),
+    receiptQa,
   );
   const jobs = await deleteQuery(
     firestore.collection('leadNotificationJobs').where('uid', '==', uid),
+    receiptQa,
   );
   await firestore.doc(`notificationDeviceCounts/${uid}`).delete();
   await firestore.recursiveDelete(firestore.doc(`users/${uid}`));
+  return { tokens, ...sharing, sharedBudgets, pushIndexes, jobs };
+}
+
+export async function deleteAccountForRequest(request: CallableRequest<unknown>) {
+  const uid = requireRecentLogin(request);
+  const receiptQa = isReceiptQaNamespace(uid);
+  const { data } = request;
+  // Already published clients send no payload. Only ordinary accounts may use that path.
+  if (receiptQa || data != null) {
+    const expectedUid = (data as { expectedUid?: unknown } | null)?.expectedUid;
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      Array.isArray(data) ||
+      Object.keys(data).length !== 1 ||
+      !Object.hasOwn(data, 'expectedUid') ||
+      typeof expectedUid !== 'string' ||
+      !expectedUid.trim() ||
+      expectedUid.length > 128
+    )
+      throw new HttpsError('invalid-argument', 'Solicitud de borrado no válida.', {
+        reason: 'account_delete_invalid_payload',
+      });
+    if (expectedUid !== uid)
+      throw new HttpsError('permission-denied', 'La sesión ya no coincide con la solicitud.', {
+        reason: 'account_uid_mismatch',
+      });
+  }
+  if (!receiptQa) return deleteAccountData(uid);
+  requireReceiptDeletionIdentity(uid, request.auth);
+  return deleteReceiptAccountData(uid);
+}
+
+/** Internal writer; the callable must validate the exact production binding first. */
+export async function deleteReceiptAccountData(uid: string): Promise<DeleteAccountResult> {
+  const swept = await deleteEnrolledReceiptAccount(uid, () => sweepAccount(uid, true));
+  logEvent('info', 'account_deleted', { subject: pseudonym(uid), ...swept, authUserDeleted: true });
+  return { deleted: true, authUserDeleted: true };
+}
+
+/** Existing, retryable erasure for ordinary accounts. */
+export async function deleteAccountData(uid: string): Promise<DeleteAccountResult> {
+  if (isReceiptQaNamespace(uid)) throw deletionPending();
+  const swept = await sweepAccount(uid);
 
   let authUserDeleted = false;
   try {
@@ -98,12 +169,8 @@ export async function deleteAccountData(uid: string): Promise<DeleteAccountResul
     if ((error as { code?: unknown })?.code !== 'auth/user-not-found') throw error;
   }
   logEvent('info', 'account_deleted', {
-    subject,
-    tokens,
-    ...sharing,
-    sharedBudgets,
-    pushIndexes,
-    jobs,
+    subject: pseudonym(uid),
+    ...swept,
     authUserDeleted,
   });
   return { deleted: true, authUserDeleted };

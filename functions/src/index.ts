@@ -24,8 +24,8 @@ import {
 } from './quoteEstimator.js';
 import { publishPrivacyNotice as publishPrivacyNoticeHandler } from './privacyNotice.js';
 import { guardPublicEstimatorCall, guardPublicLeadCall } from './abuse/publicGuards.js';
-import { deleteAccountData, exportAccountData } from './account/account.js';
-import { requireRecentLogin, requireUid, requireVerifiedEmail } from './core/auth.js';
+import { deleteAccountForRequest, exportAccountData } from './account/account.js';
+import { requireUid, requireVerifiedEmail } from './core/auth.js';
 import {
   accountCallableOptions,
   authCallableOptions,
@@ -126,7 +126,7 @@ export const revokePushDevice = onCall(authCallableOptions, (request) =>
 
 // RGPD: right of erasure and right of access.
 export const deleteAccount = onCall(accountCallableOptions, (request) =>
-  observe('deleteAccount', () => deleteAccountData(requireRecentLogin(request))),
+  observe('deleteAccount', () => deleteAccountForRequest(request)),
 );
 
 export const exportAccount = onCall(accountCallableOptions, (request) =>
