@@ -690,6 +690,34 @@ service cloud.firestore {
         }
       }
       match /projects/{projectId} {
+        function receiptQaScope() {
+          return uid.matches('^bg019-receipt-qa-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+            && projectId == 'qa-work-' + uid
+            && !request.auth.token.get('firebase', {}).keys().hasAny(['tenant']);
+        }
+        function canAccessReceipts() {
+          let grant = get(/databases/$(database)/documents/receiptQaAccess/$(uid)/projects/$(projectId));
+          let fenceId = hashing.sha256('bg019-account-deletion:' + uid).toHexString().lower();
+          return grant != null && grant.data.keys().hasOnly(['expiresAt'])
+            && grant.data.get('expiresAt', null) is timestamp && request.time < grant.data.expiresAt
+            && !exists(/databases/$(database)/documents/paymentAccountDeletionFences/$(fenceId))
+            && exists(/databases/$(database)/documents/users/$(uid)/projects/$(projectId));
+        }
+        match /receipts/{operationId} {
+          allow get, list: if owner(uid) && receiptQaScope() && canAccessReceipts();
+          allow create: if owner(uid) && receiptQaScope()
+            && operationId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+            && request.resource.data.keys().hasOnly(['amountCents', 'receivedDay', 'createdAt'])
+            && request.resource.data.keys().size() == 3
+            && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
+            && request.resource.data.amountCents <= 9007199254740991
+            // Local calendar date expressed as epoch days, inclusive years 0001–9999.
+            && request.resource.data.receivedDay is int && request.resource.data.receivedDay >= -719162
+            && request.resource.data.receivedDay <= 2932896
+            && request.resource.data.createdAt == request.time
+            && canAccessReceipts();
+          allow update, delete: if false;
+        }
         allow read: if canUse(uid);
         allow create: if owner(uid) && validProjectCreate(uid, projectId);
         allow update: if canUse(uid)
@@ -855,6 +883,11 @@ service cloud.firestore {
         && validOrdinaryBudgetLink(request.auth.uid, request.resource.data.budget.id, null);
       allow update: if false;
       allow delete: if signedIn() && (resource.data.get('ownerUid', '') == request.auth.uid || isAdmin());
+    }
+
+    // Server-only QA opt-in for one owner and project; do not grant before the deletion writer is wired.
+    match /receiptQaAccess/{uid}/projects/{projectId} {
+      allow read, write: if false;
     }
     // Token ownership and per-token rate limits are server-only documents.
     match /publicQuoteTokens/{token} { allow read, write: if false; }
