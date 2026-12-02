@@ -691,9 +691,13 @@ service cloud.firestore {
       }
       match /projects/{projectId} {
         function receiptQaScope() {
-          return uid.matches('^bg019-receipt-qa-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+          // Without a rendered pair the literals do not match the derived project ID.
+          return database == '(default)'
+            && uid == 'BG019_UNINSTANTIATED_UID'
+            && projectId == 'BG019_UNINSTANTIATED_PROJECT'
             && projectId == 'qa-work-' + uid
-            && !request.auth.token.get('firebase', {}).keys().hasAny(['tenant']);
+            && request.auth.token.get('firebase', null) is map
+            && !request.auth.token.firebase.keys().hasAny(['tenant']);
         }
         function canAccessReceipts() {
           let grant = get(/databases/$(database)/documents/receiptQaAccess/$(uid)/projects/$(projectId));
