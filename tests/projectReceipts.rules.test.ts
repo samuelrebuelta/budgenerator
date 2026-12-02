@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -19,12 +19,15 @@ import {
   updateDoc,
   type Firestore,
 } from 'firebase/firestore';
+import { renderBg019ReceiptRules } from '../scripts/render-bg019-receipt-rules.mjs';
 
 let env: RulesTestEnvironment;
 const endpoint = /^127\.0\.0\.1:(\d{1,5})$/.exec(process.env.FIRESTORE_EMULATOR_HOST ?? '');
 const projectId = 'demo-bg019-receipts-rules';
-const uid = 'bg019-receipt-qa-8d549aac-8fcf-4010-8b77-990fc9789baf';
+const uid = `bg019-receipt-qa-${randomUUID()}`;
 const project = `qa-work-${uid}`;
+const controlUid = `bg019-receipt-qa-${randomUUID()}`;
+const controlProject = `qa-work-${controlUid}`;
 const firstId = '8d549aac-8fcf-4010-8b77-990fc9789baf';
 const secondId = '27f7b50c-486d-4c96-8b06-a0fcfc8075c6';
 const day = 20787; // 2026-11-30 as a calendar day, independent of the client's zone.
@@ -72,25 +75,89 @@ async function blocked(db: Firestore, work = project, user = uid) {
   await denied(setDoc(receipt(db, secondId, work, user), payload()));
 }
 
-beforeAll(async () => {
+async function loadRules(rules: string) {
   const port = Number(endpoint?.[1]);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('FIRESTORE_EMULATOR_HOST must be an explicit IPv4 loopback endpoint.');
   }
   env = await initializeTestEnvironment({
     projectId,
-    firestore: { host: '127.0.0.1', port, rules: readFileSync('firestore.rules', 'utf8') },
+    firestore: { host: '127.0.0.1', port, rules },
   });
-});
-
-afterAll(async () => env?.cleanup());
+}
 
 beforeEach(async () => {
   await env.clearFirestore();
   await seed((db) => setDoc(projectRef(db), { id: project }));
 });
 
-describe('manual receipts QA rules', () => {
+async function seedControl() {
+  await seed(async (db) => {
+    await setDoc(projectRef(db, controlProject, controlUid), { id: controlProject });
+    await setDoc(receipt(db, firstId, controlProject, controlUid), payload());
+  });
+  await enable(controlProject, controlUid);
+}
+
+describe('checked-in rules (OFF)', () => {
+  beforeAll(() => loadRules(readFileSync('firestore.rules', 'utf8')));
+  afterAll(() => env?.cleanup());
+
+  it('keeps checked-in rules OFF even with a future Admin grant for a second reserved pair', async () => {
+    await seedControl();
+    const db = client(controlUid);
+    expect((await getDocFromServer(projectRef(db, controlProject, controlUid))).exists()).toBe(
+      true,
+    );
+    await blocked(db, controlProject, controlUid);
+  });
+
+  it.each(['absent', 'epoch', 'expired', 'fenced', 'future'] as const)(
+    'denies the would-be exact pair with %s enrollment',
+    async (state) => {
+      await seed(async (db) => {
+        await setDoc(receipt(db), payload());
+        if (state !== 'absent') {
+          const expiry =
+            state === 'epoch'
+              ? Timestamp.fromMillis(0)
+              : state === 'expired'
+                ? Timestamp.fromMillis(Date.now() - 60_000)
+                : expiresAt();
+          await setDoc(grant(db), { expiresAt: expiry });
+        }
+        if (state === 'fenced') await setDoc(fence(db), { phase: 'sweeping' });
+      });
+      await blocked(client());
+    },
+  );
+});
+
+describe('rendered manual receipts QA rules (ON)', () => {
+  beforeAll(() =>
+    loadRules(
+      renderBg019ReceiptRules({
+        uid,
+        projectId: project,
+        databaseId: '(default)',
+        authTenant: null,
+      }),
+    ),
+  );
+  afterAll(() => env?.cleanup());
+
+  it('admits only the rendered pair even when a second reserved pair has an Admin grant', async () => {
+    await enable();
+    await seedControl();
+    await setDoc(receipt(client()), payload());
+    expect((await getDocsFromServer(receipts(client()))).size).toBe(1);
+    const db = client(controlUid);
+    expect((await getDocFromServer(projectRef(db, controlProject, controlUid))).exists()).toBe(
+      true,
+    );
+    await blocked(db, controlProject, controlUid);
+  });
+
   it('lets the opted-in owner read a missing ID and create/list two distinct receipts', async () => {
     await enable();
     const db = client();
