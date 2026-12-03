@@ -65,3 +65,41 @@ describe('BG-018 piloto de Guardar', () => {
     }
   });
 });
+
+describe('BG-018 cuenta admitida por un build piloto', () => {
+  type Firebase = typeof import('../src/platform/firebase');
+  function withPilot(value: unknown): Firebase {
+    let firebase!: Firebase;
+    jest.isolateModules(() => {
+      jest.doMock('expo-constants', () => ({
+        __esModule: true,
+        default: { expoConfig: { extra: value === undefined ? {} : { bg018SavePilot: value } } },
+      }));
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      firebase = require('../src/platform/firebase') as Firebase;
+    });
+    return firebase;
+  }
+
+  afterEach(() => jest.dontMock('expo-constants'));
+
+  it('sin piloto no restringe cuentas', () => {
+    const firebase = withPilot(undefined);
+    expect(firebase.ordinaryCreationMode()).toBe('off');
+    expect(firebase.savePilotUid()).toBeNull();
+  });
+
+  it('un piloto bloqueado por su runtime solo admite su UID y rechaza Guardar', () => {
+    // Jest is not a packaged Release: the runtime check fails closed.
+    const firebase = withPilot(valid);
+    expect(firebase.ordinaryCreationMode()).toBe('blocked');
+    expect(firebase.isOrdinaryBudgetCreationEnabled()).toBe(false);
+    expect(firebase.savePilotUid()).toBe(valid.uid);
+  });
+
+  it('un descriptor ilegible no admite ninguna cuenta', () => {
+    const firebase = withPilot({ invalid: true });
+    expect(firebase.ordinaryCreationMode()).toBe('blocked');
+    expect(firebase.savePilotUid()).toBe('');
+  });
+});

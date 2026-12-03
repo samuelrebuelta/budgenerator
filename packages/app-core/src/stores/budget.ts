@@ -188,6 +188,8 @@ export interface BudgetStoreOptions {
     enabled: boolean;
     /** A configured pilot that cannot be trusted: refuse every new budget, never fall back. */
     blocked?: boolean;
+    /** Short diagnostic code for a blocked QA build (no account or document data). */
+    blockedReason?: string;
     capture(uid: string): () => boolean;
     acknowledgeBudgetCreation(uid: string, revision: number, receipt: BudgetCreationReceipt): void;
     inspect: BudgetRepository['inspectOrdinaryBudgetCreation'];
@@ -1267,7 +1269,13 @@ export function createBudgetStore({
         if (!draft || !uid || (key !== 'budget' && !key?.startsWith('budget:lead:')))
           return Promise.resolve('');
         if (ordinaryCreation?.blocked)
-          return Promise.reject(new UserFacingError(ORDINARY_CREATION_BLOCKED));
+          return Promise.reject(
+            new UserFacingError(
+              ordinaryCreation.blockedReason
+                ? `${ORDINARY_CREATION_BLOCKED} (código: ${ordinaryCreation.blockedReason})`
+                : ORDINARY_CREATION_BLOCKED,
+            ),
+          );
         try {
           assertNotSuspendedOrdinary(key);
         } catch (error) {

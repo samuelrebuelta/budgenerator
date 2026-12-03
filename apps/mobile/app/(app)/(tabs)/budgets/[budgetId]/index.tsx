@@ -374,7 +374,9 @@ function BudgetEditorScreen({ budgetId }: { budgetId: string }) {
       <>
         <Stack.Screen options={{ title }} />
         <Screen edges={[]}>
-          <BudgetLimitReached totalBudgetsCreated={userData?.totalBudgetsCreated ?? 0} />
+          <BudgetLimitReached
+            totalBudgetsCreated={userData ? (userData.totalBudgetsCreated ?? 0) : null}
+          />
           <Button label="Volver a presupuestos" variant="secondary" onPress={() => router.back()} />
         </Screen>
       </>

@@ -33,6 +33,7 @@ import { createNativeRepositories } from '../platform/repositories';
 import {
   isOrdinaryBudgetCreationEnabled,
   ordinaryCreationMode,
+  savePilotBlockReason,
   savePilotUid,
 } from '../platform/firebase';
 import { isBudgetConsultationDemo } from '../platform/legacyBudgetDemo';
@@ -132,6 +133,7 @@ const budget = createBudgetStore({
       ordinaryCreation: {
         enabled: isOrdinaryBudgetCreationEnabled(),
         blocked: ordinaryCreationMode() === 'blocked',
+        blockedReason: savePilotBlockReason() ?? undefined,
         capture(uid: string) {
           const admitted = nativeSessionAuthority.captureAdmission(uid);
           const notWiping = captureDeviceWipeGuard();

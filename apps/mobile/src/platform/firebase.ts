@@ -78,16 +78,27 @@ export function savePilot(): SavePilot | 'invalid' | undefined {
  * real `budgenerator` project. The script URL is a fail-closed condition, not proof of the code
  * that ran; that proof belongs to the Release QA of the exact binary.
  */
+/** First failing condition of the pilot runtime, as a short code; `null` when it holds. */
+export function savePilotRuntimeFailure(): string | null {
+  if (__DEV__) return 'dev';
+  if (appVariant !== 'production') return 'variant';
+  if (Constants.expoConfig?.updates?.enabled !== false) return 'updates';
+  if (Constants.expoConfig?.hostUri) return 'host';
+  if (connected) return 'emulator';
+  if (getApp().options.projectId !== 'budgenerator') return 'project';
+  if (!hasEmbeddedJavaScript()) return 'script';
+  return null;
+}
+
 function isSavePilotRuntime() {
-  return (
-    !__DEV__ &&
-    appVariant === 'production' &&
-    Constants.expoConfig?.updates?.enabled === false &&
-    !Constants.expoConfig?.hostUri &&
-    !connected &&
-    getApp().options.projectId === 'budgenerator' &&
-    hasEmbeddedJavaScript()
-  );
+  return savePilotRuntimeFailure() === null;
+}
+
+/** Diagnostic code of a `blocked` pilot: `descriptor` or the failing runtime condition. */
+export function savePilotBlockReason(): string | null {
+  const pilot = savePilot();
+  if (pilot === undefined) return null;
+  return pilot === 'invalid' ? 'descriptor' : savePilotRuntimeFailure();
 }
 
 /**
@@ -101,10 +112,16 @@ export function ordinaryCreationMode(): 'off' | 'demo' | 'pilot' | 'blocked' {
   return pilot !== 'invalid' && isSavePilotRuntime() ? 'pilot' : 'blocked';
 }
 
-/** UID allowed by a valid save pilot in its runtime; `null` when no account restriction applies. */
+/**
+ * Only account a save pilot build admits; `null` when no pilot is configured. The restriction holds
+ * even when the pilot is `blocked` (Guardar refused): a pilot binary never opens to other accounts.
+ * An unreadable descriptor names no account, so `''` matches none and every account is foreign.
+ */
 export function savePilotUid(): string | null {
+  if (isDemoOrdinaryBudgetCreation()) return null;
   const pilot = savePilot();
-  return ordinaryCreationMode() === 'pilot' && pilot && pilot !== 'invalid' ? pilot.uid : null;
+  if (pilot === undefined) return null;
+  return pilot === 'invalid' ? '' : pilot.uid;
 }
 
 export function isOrdinaryBudgetCreationEnabled() {

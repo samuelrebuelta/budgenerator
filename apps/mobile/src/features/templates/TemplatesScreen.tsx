@@ -29,7 +29,7 @@ export function TemplatesScreen() {
   const templates = useTemplateStore((state) => state.templates);
   const loaded = useTemplateStore((state) => state.loaded);
   const online = useNetworkStore((state) => state.online);
-  const [limit, setLimit] = useState<number>();
+  const [limit, setLimit] = useState<number | null>();
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState('');
   const captureFocus = useBudgetFocus('templates:budget');
@@ -42,7 +42,7 @@ export function TemplatesScreen() {
     const revision = sessionRevision();
     const user = useUserStore.getState();
     if (!user.canCreateBudget()) {
-      setLimit(user.userData?.totalBudgetsCreated ?? 0);
+      setLimit(user.userData ? (user.userData.totalBudgetsCreated ?? 0) : null);
       return;
     }
     const focused = captureFocus();

@@ -12,7 +12,7 @@ beforeEach(() => {
   setSessionUid('alice');
 });
 
-function blockedPilot() {
+function blockedPilot(blockedReason?: string) {
   const { drafts, items } = memoryDraftStorage();
   const createBudget = vi.fn(async () => ({ userData: user(), record: undefined as never }));
   const saveBudget = vi.fn();
@@ -30,6 +30,7 @@ function blockedPilot() {
     ordinaryCreation: {
       enabled: false,
       blocked: true,
+      blockedReason,
       capture: () => () => true,
       acknowledgeBudgetCreation: vi.fn(),
       inspect: vi.fn(),
@@ -50,4 +51,13 @@ it('un piloto configurado pero inválido bloquea Guardar sin volver al escritor 
   await expect(state().saveDraft()).rejects.toThrow(/no puede guardar presupuestos nuevos/);
   expect(createBudget).not.toHaveBeenCalled();
   expect(items.has(key) || state().draft !== null).toBe(true);
+});
+
+it('el aviso de un piloto bloqueado lleva solo el código de diagnóstico', async () => {
+  const { state, createBudget } = blockedPilot('script');
+  state().startDraft();
+  await expect(state().saveDraft()).rejects.toThrow(
+    'Esta compilación de prueba no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo. (código: script)',
+  );
+  expect(createBudget).not.toHaveBeenCalled();
 });
