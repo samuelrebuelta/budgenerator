@@ -6,7 +6,17 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, runTransaction, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import {
   createInTransaction,
   deleteStoredDocument,
@@ -49,6 +59,116 @@ const alice = () =>
     .authenticatedContext('alice', { email: 'alice@example.test', email_verified: true })
     .firestore();
 const bob = () => env.authenticatedContext('bob', { email: 'bob@example.test' }).firestore();
+
+describe('ordinary budget creation receipt', () => {
+  const id = 'ord1_00000000-0000-4000-8000-000000000001';
+  const rootPath = `users/alice/budgets/${id}`;
+  const receiptsPath = 'users/alice/ordinaryBudgetReceipts';
+  const receiptPath = `${receiptsPath}/${id}`;
+  const createdAt = '2026-11-12T10:00:00Z';
+  const receipt = { id, number: 1, createdAt, chunkCount: 8 };
+
+  function write({
+    budgetId = id,
+    root = true,
+    proof = true,
+    quota = true,
+    chunks = 8,
+    indexOffset = 0,
+    number = 1,
+    receiptPatch = {},
+  } = {}) {
+    const db = alice();
+    const batch = writeBatch(db);
+    const ref = doc(db, 'users/alice/budgets', budgetId);
+    if (root)
+      batch.set(ref, {
+        ...newRootFields(budgetId, sampleDocument(), createdAt),
+        number,
+        contentRevision: 1,
+        chunkCount: 8,
+      });
+    if (proof)
+      batch.set(doc(db, receiptsPath, budgetId), { ...receipt, id: budgetId, ...receiptPatch });
+    if (quota)
+      batch.update(doc(db, 'users/alice'), {
+        totalBudgetsCreated: number,
+        lastCreatedBudgetId: budgetId,
+      });
+    for (let index = indexOffset; index < chunks + indexOffset; index++) {
+      batch.set(doc(ref, 'content', String(index)), { index, revision: 1, data: 'part' });
+    }
+    return batch.commit();
+  }
+
+  it('creates an exact receipt with eight chunks and permits only the owner to get it by ID', async () => {
+    await assertSucceeds(write());
+    const db = alice();
+    const ref = doc(db, receiptPath);
+    expect((await assertSucceeds(getDoc(ref))).data()).toEqual(receipt);
+    expect((await getDocs(collection(db, rootPath, 'content'))).size).toBe(8);
+    await assertFails(getDocs(collection(db, receiptsPath)));
+    await assertFails(getDoc(doc(bob(), receiptPath)));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), receiptPath)));
+    await assertFails(updateDoc(ref, { number: 2 }));
+    await assertFails(deleteDoc(ref));
+  });
+
+  it.each([
+    { proof: false },
+    { root: false },
+    { quota: false },
+    { chunks: 7 },
+    { chunks: 9 },
+    { chunks: 7, indexOffset: 1 },
+    { receiptPatch: { number: 2 } },
+    { receiptPatch: { id: 'other' } },
+    { receiptPatch: { createdAt: '2026-11-13T10:00:00Z' } },
+    { receiptPatch: { chunkCount: 7 } },
+    { receiptPatch: { extra: true } },
+    { budgetId: 'ord1_invalid' },
+    { budgetId: 'ord1_invalid\nsuffix', proof: false },
+  ])('rejects all writes in an incomplete or inconsistent creation: %j', async (omission) => {
+    await assertFails(write(omission));
+    await env.withSecurityRulesDisabled(async (admin) => {
+      const db = admin.firestore();
+      const budgetId = omission.budgetId ?? id;
+      const ref = doc(db, 'users/alice/budgets', budgetId);
+      expect((await getDoc(ref)).exists()).toBe(false);
+      expect((await getDoc(doc(db, receiptsPath, budgetId))).exists()).toBe(false);
+      expect((await getDocs(collection(ref, 'content'))).empty).toBe(true);
+      const account = (await getDoc(doc(db, 'users/alice'))).data();
+      expect(account?.totalBudgetsCreated).toBe(0);
+      expect(account?.lastCreatedBudgetId).toBeUndefined();
+    });
+  });
+
+  it('keeps the receipt after deletion and forbids recreating its root with quota available', async () => {
+    await assertSucceeds(write());
+    const db = alice();
+    await assertSucceeds(deleteStoredDocument(db, doc(db, rootPath)));
+    expect((await getDoc(doc(db, receiptPath))).data()).toEqual(receipt);
+    await assertFails(write({ proof: false, number: 2 }));
+    await assertFails(write({ number: 2, receiptPatch: { number: 2 } }));
+    expect((await getDoc(doc(db, rootPath))).exists()).toBe(false);
+    expect((await getDoc(doc(db, 'users/alice'))).data()?.totalBudgetsCreated).toBe(1);
+  });
+
+  it('consumes the last Free slot once and cannot create another root and receipt', async () => {
+    await env.withSecurityRulesDisabled(async (admin) =>
+      updateDoc(doc(admin.firestore(), 'users/alice'), { totalBudgetsCreated: 2 }),
+    );
+    await assertSucceeds(write({ number: 3, receiptPatch: { number: 3 } }));
+    const budgetId = 'ord1_00000000-0000-4000-8000-000000000002';
+    await assertFails(write({ budgetId, number: 4, receiptPatch: { number: 4 } }));
+    const db = alice();
+    expect((await getDoc(doc(db, 'users/alice'))).data()).toMatchObject({
+      totalBudgetsCreated: 3,
+      lastCreatedBudgetId: id,
+    });
+    expect((await getDoc(doc(db, receiptsPath, budgetId))).exists()).toBe(false);
+  });
+});
 
 /** A document large enough to need several 900 KB chunks. */
 function bigDocument(kind: ConstructionDocument['kind'], items: number) {

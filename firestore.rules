@@ -185,6 +185,27 @@ service cloud.firestore {
     function ordinaryBudgetOrdinal(root) {
       return root.number is int && root.number > 0 && !('legacyConversion' in root);
     }
+    function reservedOrdinaryBudgetId(id) {
+      return id.matches('(?s)^ord1_.*$');
+    }
+    function validOrdinaryBudgetReceipt(id, receipt, root) {
+      return id.matches('^ord1_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        && root.get('sourceLeadId', null) == null
+        && receipt == {'id': id, 'number': root.number, 'createdAt': root.createdAt, 'chunkCount': root.chunkCount};
+    }
+    function ordinaryBudgetReceiptCreated(uid, id, root) {
+      let path = /databases/$(database)/documents/users/$(uid)/ordinaryBudgetReceipts/$(id);
+      return !exists(path) && validOrdinaryBudgetReceipt(id, getAfter(path).data, root);
+    }
+    function validOrdinaryBudgetReceiptCreate(uid, id, receipt) {
+      let path = /databases/$(database)/documents/users/$(uid)/budgets/$(id);
+      let root = getAfter(path).data;
+      // The root create checks the account increment. Here we require all eight slots to
+      // agree with that new root (the two root reads + eight slot reads are the rule limit).
+      return !exists(path) && validOrdinaryBudgetReceipt(id, receipt, root)
+        && budgetSlotAfter(uid, id, '0', root.chunkCount, 1)
+        && validConvertedBudgetSlots(uid, id, root);
+    }
     function validLegacyConversionMark(mark) {
       return mark is map && mark.version == 1 && (
         (mark.ivaOrigin == 'absent' && mark.keys().hasOnly(['version', 'ivaOrigin']))
@@ -625,6 +646,11 @@ service cloud.firestore {
         && request.resource.data.accountData.isAdmin == resource.data.accountData.isAdmin
       );
       allow delete: if false;
+      match /ordinaryBudgetReceipts/{id} {
+        allow get: if owner(uid);
+        allow create: if owner(uid) && validOrdinaryBudgetReceiptCreate(uid, id, request.resource.data);
+        allow update, delete, list: if false;
+      }
       match /budgets/{id} {
         allow read: if canUse(uid);
         allow delete: if canUse(uid) && validBudgetDelete(uid, id, resource.data);
@@ -638,6 +664,7 @@ service cloud.firestore {
           && request.resource.data.get('projectId', null) == null
           && (request.resource.data.get('sourceLeadId', null) == null
             || (request.resource.data.sourceLeadId is string && request.resource.data.sourceLeadId.size() <= 128))
+          && (!reservedOrdinaryBudgetId(id) || ordinaryBudgetReceiptCreated(uid, id, request.resource.data))
           && getAfter(/databases/$(database)/documents/users/$(uid)).data.lastCreatedBudgetId == id
           && getAfter(/databases/$(database)/documents/users/$(uid)).data.totalBudgetsCreated == get(/databases/$(database)/documents/users/$(uid)).data.totalBudgetsCreated + 1;
         allow update: if validBudgetUpdate(uid, id);
