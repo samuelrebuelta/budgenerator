@@ -185,6 +185,27 @@ service cloud.firestore {
     function ordinaryBudgetOrdinal(root) {
       return root.number is int && root.number > 0 && !('legacyConversion' in root);
     }
+    function reservedOrdinaryBudgetId(id) {
+      return id.matches('(?s)^ord1_.*$');
+    }
+    function validOrdinaryBudgetReceipt(id, receipt, root) {
+      return id.matches('^ord1_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        && root.get('sourceLeadId', null) == null
+        && receipt == {'id': id, 'number': root.number, 'createdAt': root.createdAt, 'chunkCount': root.chunkCount};
+    }
+    function ordinaryBudgetReceiptCreated(uid, id, root) {
+      let path = /databases/$(database)/documents/users/$(uid)/ordinaryBudgetReceipts/$(id);
+      return !exists(path) && validOrdinaryBudgetReceipt(id, getAfter(path).data, root);
+    }
+    function validOrdinaryBudgetReceiptCreate(uid, id, receipt) {
+      let path = /databases/$(database)/documents/users/$(uid)/budgets/$(id);
+      let root = getAfter(path).data;
+      // The root create checks the account increment. Here we require all eight slots to
+      // agree with that new root (the two root reads + eight slot reads are the rule limit).
+      return !exists(path) && validOrdinaryBudgetReceipt(id, receipt, root)
+        && budgetSlotAfter(uid, id, '0', root.chunkCount, 1)
+        && validConvertedBudgetSlots(uid, id, root);
+    }
     function validLegacyConversionMark(mark) {
       return mark is map && mark.version == 1 && (
         (mark.ivaOrigin == 'absent' && mark.keys().hasOnly(['version', 'ivaOrigin']))
@@ -625,6 +646,11 @@ service cloud.firestore {
         && request.resource.data.accountData.isAdmin == resource.data.accountData.isAdmin
       );
       allow delete: if false;
+      match /ordinaryBudgetReceipts/{id} {
+        allow get: if owner(uid);
+        allow create: if owner(uid) && validOrdinaryBudgetReceiptCreate(uid, id, request.resource.data);
+        allow update, delete, list: if false;
+      }
       match /budgets/{id} {
         allow read: if canUse(uid);
         allow delete: if canUse(uid) && validBudgetDelete(uid, id, resource.data);
@@ -638,6 +664,7 @@ service cloud.firestore {
           && request.resource.data.get('projectId', null) == null
           && (request.resource.data.get('sourceLeadId', null) == null
             || (request.resource.data.sourceLeadId is string && request.resource.data.sourceLeadId.size() <= 128))
+          && (!reservedOrdinaryBudgetId(id) || ordinaryBudgetReceiptCreated(uid, id, request.resource.data))
           && getAfter(/databases/$(database)/documents/users/$(uid)).data.lastCreatedBudgetId == id
           && getAfter(/databases/$(database)/documents/users/$(uid)).data.totalBudgetsCreated == get(/databases/$(database)/documents/users/$(uid)).data.totalBudgetsCreated + 1;
         allow update: if validBudgetUpdate(uid, id);
@@ -690,6 +717,38 @@ service cloud.firestore {
         }
       }
       match /projects/{projectId} {
+        function receiptQaScope() {
+          // Without a rendered pair the literals do not match the derived project ID.
+          return database == '(default)'
+            && uid == 'BG019_UNINSTANTIATED_UID'
+            && projectId == 'BG019_UNINSTANTIATED_PROJECT'
+            && projectId == 'qa-work-' + uid
+            && request.auth.token.get('firebase', null) is map
+            && !request.auth.token.firebase.keys().hasAny(['tenant']);
+        }
+        function canAccessReceipts() {
+          let grant = get(/databases/$(database)/documents/receiptQaAccess/$(uid)/projects/$(projectId));
+          let fenceId = hashing.sha256('bg019-account-deletion:' + uid).toHexString().lower();
+          return grant != null && grant.data.keys().hasOnly(['expiresAt'])
+            && grant.data.get('expiresAt', null) is timestamp && request.time < grant.data.expiresAt
+            && !exists(/databases/$(database)/documents/paymentAccountDeletionFences/$(fenceId))
+            && exists(/databases/$(database)/documents/users/$(uid)/projects/$(projectId));
+        }
+        match /receipts/{operationId} {
+          allow get, list: if owner(uid) && receiptQaScope() && canAccessReceipts();
+          allow create: if owner(uid) && receiptQaScope()
+            && operationId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+            && request.resource.data.keys().hasOnly(['amountCents', 'receivedDay', 'createdAt'])
+            && request.resource.data.keys().size() == 3
+            && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
+            && request.resource.data.amountCents <= 9007199254740991
+            // Local calendar date expressed as epoch days, inclusive years 0001–9999.
+            && request.resource.data.receivedDay is int && request.resource.data.receivedDay >= -719162
+            && request.resource.data.receivedDay <= 2932896
+            && request.resource.data.createdAt == request.time
+            && canAccessReceipts();
+          allow update, delete: if false;
+        }
         allow read: if canUse(uid);
         allow create: if owner(uid) && validProjectCreate(uid, projectId);
         allow update: if canUse(uid)
@@ -855,6 +914,11 @@ service cloud.firestore {
         && validOrdinaryBudgetLink(request.auth.uid, request.resource.data.budget.id, null);
       allow update: if false;
       allow delete: if signedIn() && (resource.data.get('ownerUid', '') == request.auth.uid || isAdmin());
+    }
+
+    // Server-only QA opt-in for one owner and project; do not grant before the deletion writer is wired.
+    match /receiptQaAccess/{uid}/projects/{projectId} {
+      allow read, write: if false;
     }
     // Token ownership and per-token rate limits are server-only documents.
     match /publicQuoteTokens/{token} { allow read, write: if false; }

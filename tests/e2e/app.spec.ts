@@ -3600,11 +3600,13 @@ test('new budget selects a catalog chapter and searches its partidas', async ({ 
 test('PWA install banner consumes prompts, stays hidden after dismissal and in standalone', async ({
   page,
 }) => {
+  // El aviso push se resuelve de forma asíncrona y tiene prioridad sobre el de instalación.
+  // Esta prueba aísla la instalación; la interacción con push se verifica por separado.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Notification', { value: undefined });
+  });
   await login(page);
   const banner = page.getByRole('complementary', { name: 'Instalar BudGenerator', exact: true });
-  // Solo se muestra un aviso de arranque a la vez y el de push va primero.
-  const pushNotice = page.getByRole('button', { name: 'Ahora no' });
-  if (await pushNotice.isVisible()) await pushNotice.click();
   await expect(banner).toBeVisible();
   await banner.getByRole('button', { name: 'Cómo instalar', exact: true }).click();
   await expect(banner.getByText(/Abre el menú/)).toBeVisible();

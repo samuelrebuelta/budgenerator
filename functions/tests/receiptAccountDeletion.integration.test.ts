@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { deleteApp, initializeApp } from 'firebase/app';
+import { readFileSync } from 'node:fs';
+import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
@@ -13,17 +15,18 @@ import {
 } from 'firebase/firestore';
 import { Timestamp } from 'firebase-admin/firestore';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { renderBg019ReceiptRules } from '../../scripts/render-bg019-receipt-rules.mjs';
 import { deleteReceiptAccountData } from '../src/account/account';
 import { adminApp, adminAuth, firestore } from '../src/core/firebase';
 import { deleteAccount } from '../src/index';
 
 const demoProject = 'demo-bg019-receipt-deletion';
 const projectId = process.env.GCLOUD_PROJECT ?? '';
-const checkReceiptRules = process.env.BG019_VERIFY_RECEIPT_RULES === 'true';
 const operation = '8d549aac-8fcf-4010-8b77-990fc9789baf';
 const nextOperation = '27f7b50c-486d-4c96-8b06-a0fcfc8075c6';
 const authEndpoint = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const fsEndpoint = process.env.FIRESTORE_EMULATOR_HOST;
+const fsPort = Number(fsEndpoint?.split(':')[1]);
 const validEndpoint = (value: string | undefined) => {
   const parsed = Number(/^127\.0\.0\.1:(\d{1,5})$/.exec(value ?? '')?.[1]);
   return parsed > 0 && parsed <= 65535;
@@ -32,7 +35,7 @@ beforeAll(() => {
   if (
     ![demoProject, 'demo-bg010-notifications'].includes(projectId) ||
     adminApp.options.projectId !== projectId ||
-    (checkReceiptRules && projectId !== demoProject) ||
+    firestore.databaseId !== '(default)' ||
     !validEndpoint(authEndpoint) ||
     !validEndpoint(fsEndpoint)
   )
@@ -64,50 +67,70 @@ async function seed(expiresAt = Timestamp.fromMillis(Date.now() + 60_000)) {
   return { uid, root, project, receipt, grant, fence, external, email, password };
 }
 
-it('claims and revokes before the first destructive sweep and retains the terminal fence', async () => {
+it('denies a fresh client after the actual claim and revoke, before the first destructive sweep', async () => {
   const state = await seed();
   const other = await seed();
-  // The writer is releasable and tested before the separate Rules patch is applied.
-  const app = checkReceiptRules ? initializeApp({ projectId, apiKey: 'demo' }, randomUUID()) : null;
+  const apps: FirebaseApp[] = [];
+  let env: RulesTestEnvironment | undefined;
+  const loadRules = (rules: string) =>
+    initializeTestEnvironment({ projectId, firestore: { host: '127.0.0.1', port: fsPort, rules } });
+  const connect = async (account: typeof state) => {
+    const app = initializeApp({ projectId, apiKey: 'demo' }, randomUUID());
+    apps.push(app);
+    const auth = getAuth(app);
+    connectAuthEmulator(auth, `http://${authEndpoint}`, { disableWarnings: true });
+    await signInWithEmailAndPassword(auth, account.email, account.password);
+    const db = getFirestore(app);
+    connectFirestoreEmulator(db, '127.0.0.1', fsPort);
+    return db;
+  };
   try {
-    const db = app ? getFirestore(app) : null;
-    if (app && db) {
-      const auth = getAuth(app);
-      connectAuthEmulator(auth, `http://${authEndpoint}`, { disableWarnings: true });
-      await signInWithEmailAndPassword(auth, state.email, state.password);
-      connectFirestoreEmulator(db, '127.0.0.1', Number(fsEndpoint?.split(':')[1]));
-      expect((await getDocFromServer(doc(db, state.receipt.path))).exists()).toBe(true);
-    }
-    const bulkWriter = firestore.batch.bind(firestore);
+    env = await loadRules(
+      renderBg019ReceiptRules({
+        uid: state.uid,
+        projectId: state.project.id,
+        databaseId: '(default)',
+        authTenant: null,
+      }),
+    );
+    const db = await connect(state);
+    expect((await getDocFromServer(doc(db, state.receipt.path))).exists()).toBe(true);
+    const controlRefs = [other.root, other.project, other.receipt, other.grant, other.external];
+    const controlBefore = await firestore.getAll(...controlRefs);
+
+    const realBatch = firestore.batch.bind(firestore);
     const checkpoint = vi.spyOn(firestore, 'batch').mockImplementationOnce(() => {
-      const batch = bulkWriter();
+      const batch = realBatch();
       const commit = batch.commit.bind(batch);
       vi.spyOn(batch, 'commit').mockImplementationOnce(async () => {
-        const [fence, grant, receipt] = await firestore.getAll(
+        const [fence, grant, receipt, external, root] = await firestore.getAll(
           state.fence,
           state.grant,
           state.receipt,
+          state.external,
+          state.root,
         );
         expect(fence.get('phase')).toBe('receipt-qa-sweeping');
         expect(grant.get('expiresAt').toMillis()).toBe(0);
+        expect(grant.get('deletionGeneration')).toBe(fence.get('generation'));
         expect(grant.updateTime?.isEqual(fence.updateTime!)).toBe(true);
-        expect(receipt.exists).toBe(true);
-        if (db) {
-          const outcomes = await Promise.allSettled([
-            getDocFromServer(doc(db, state.receipt.path)),
-            getDocsFromServer(collection(db, state.receipt.parent.path)),
-            setDoc(doc(db, state.receipt.parent.path, nextOperation), {
-              amountCents: 1,
-              receivedDay: 20787,
-              createdAt: serverTimestamp(),
-            }),
-          ]);
-          for (const result of outcomes)
-            expect(result).toMatchObject({
-              status: 'rejected',
-              reason: { code: 'permission-denied' },
-            });
-        }
+        expect([receipt.exists, external.exists, root.exists]).toEqual([true, true, true]);
+        const freshDb = await connect(state);
+        expect((await getDocFromServer(doc(freshDb, state.project.path))).exists()).toBe(true);
+        const outcomes = await Promise.allSettled([
+          getDocFromServer(doc(freshDb, state.receipt.path)),
+          getDocsFromServer(collection(freshDb, state.receipt.parent.path)),
+          setDoc(doc(freshDb, state.receipt.parent.path, nextOperation), {
+            amountCents: 1,
+            receivedDay: 20787,
+            createdAt: serverTimestamp(),
+          }),
+        ]);
+        for (const result of outcomes)
+          expect(result).toMatchObject({
+            status: 'rejected',
+            reason: { code: 'permission-denied' },
+          });
         return commit();
       });
       return batch;
@@ -117,17 +140,31 @@ it('claims and revokes before the first destructive sweep and retains the termin
       authUserDeleted: true,
     });
     expect(checkpoint).toHaveBeenCalled();
-    expect((await state.receipt.get()).exists).toBe(false);
-    expect((await state.grant.get()).exists).toBe(false);
+    const swept = await firestore.getAll(
+      state.root,
+      state.project,
+      state.receipt,
+      state.external,
+      state.grant,
+    );
+    expect(swept.map((entry) => entry.exists)).toEqual([false, false, false, false, false]);
     expect((await state.fence.get()).get('phase')).toBe('receipt-qa-deleted');
     await expect(adminAuth().getUser(state.uid)).rejects.toMatchObject({
       code: 'auth/user-not-found',
     });
-    expect((await other.receipt.get()).exists).toBe(true);
-    expect((await other.grant.get()).exists).toBe(true);
+    const controlAfter = await firestore.getAll(...controlRefs);
+    expect(controlAfter.map((entry) => entry.updateTime)).toEqual(
+      controlBefore.map((entry) => entry.updateTime),
+    );
+    expect((await other.fence.get()).exists).toBe(false);
     await expect(adminAuth().getUser(other.uid)).resolves.toMatchObject({ uid: other.uid });
   } finally {
-    if (app) await deleteApp(app);
+    await Promise.all(apps.map((app) => deleteApp(app)));
+    if (env) {
+      await env.cleanup();
+      const off = await loadRules(readFileSync('firestore.rules', 'utf8'));
+      await off.cleanup();
+    }
   }
 });
 
