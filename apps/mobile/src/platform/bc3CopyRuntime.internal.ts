@@ -19,6 +19,20 @@ export function openMobileBc3Copy(source: Bc3CopySource, enabled = false) {
   return registry.open(source, () => binding);
 }
 
+/** Android «Compartir copia BC3»: same registry, review and D3 fence; no picker or folder. */
+export function openAndroidBc3Share(source: Bc3CopySource, enabled = false) {
+  if (!enabled) return null;
+  const { loadAndroidBc3ShareBinding } =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('./bc3ShareAndroid.internal') as typeof import('./bc3ShareAndroid.internal');
+  if (!registry) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createBc3CopyRegistry } = require('./bc3CopyRegistry.internal') as RegistryModule;
+    registry = createBc3CopyRegistry();
+  }
+  return registry.open(source, () => loadAndroidBc3ShareBinding(true));
+}
+
 /** Local lifecycle only, not process evidence. OFF does not load any exporter dependency. */
 export function fenceMobileBc3Copy(): Bc3CopyRetirement {
   return registry?.fence() ?? 'unknown';

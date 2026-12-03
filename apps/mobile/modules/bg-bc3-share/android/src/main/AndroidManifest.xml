@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Only cache/bc3-share/; read grants travel with the share intent, never grantUriPermission. -->
+    <provider
+      android:name="com.budgenerator.bg018.share.Bc3ShareFileProvider"
+      android:authorities="${applicationId}.bg018.bc3share"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/bg018_bc3_share_paths" />
+    </provider>
+  </application>
+</manifest>

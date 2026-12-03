@@ -1,5 +1,5 @@
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { router, Stack } from 'expo-router';
+import { router } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 import { setNetworkOnline } from '@bg/app-core/network';
 import { sessionRevision, sessionUid } from '@bg/app-core/session';
@@ -9,7 +9,7 @@ import type { ConstructionDocumentKind } from '@bg/domain/construction-document'
 import { RevisionConflictError } from '@bg/firebase-api/storedDocument';
 import { budgetRecord, sampleDocument } from '../../../packages/domain/tests/fixtures';
 import type { Bc3CopyBinding, Bc3CopyRecord } from '../src/features/bc3-export/binding';
-import { loadAndroidBc3CopyBinding } from '../src/platform/bc3CopyAndroid.internal';
+import { loadAndroidBc3ShareBinding } from '../src/platform/bc3ShareAndroid.internal';
 import { createBc3CopyRegistry } from '../src/platform/bc3CopyRegistry.internal';
 import type { CopyDestination } from '../src/platform/bc3Copy.internal';
 import type { Bc3CopyBinding as NativeBinding } from '../src/platform/bc3CopyRegistry.internal';
@@ -27,7 +27,7 @@ let mockBinding: Bc3CopyBinding | null;
 const mockEvaluateCopyUi = jest.fn();
 const mockLoadPort = jest.fn<NativeBinding | null, []>();
 const mockOpenCopy = jest.fn();
-const mockDownloads = jest.fn();
+const mockShare = jest.fn();
 const mockEncodeWindows1252 = jest.fn();
 jest.mock('../../../packages/domain/src/lib/charset', () => {
   const charset = jest.requireActual<typeof import('../../../packages/domain/src/lib/charset')>(
@@ -44,8 +44,8 @@ jest.mock('../../../packages/domain/src/lib/charset', () => {
 jest.mock('expo', () => ({
   ...jest.requireActual('expo'),
   requireOptionalNativeModule: (name: string) =>
-    name === 'Bg018DownloadsCopy'
-      ? mockDownloads()
+    name === 'Bg018Bc3Share'
+      ? mockShare()
       : jest.requireActual('expo').requireOptionalNativeModule(name),
 }));
 jest.mock('../src/platform/bc3CopyBinding.internal', () => ({
@@ -278,43 +278,33 @@ it.each(routes)(
   },
 );
 
-const lease = '21111111-2222-4333-8444-555555555555';
 const token = '11111111-2222-4333-8444-555555555555';
-const suffix = '-38c89292397e4be1838dd5958fad4513.bc3';
 const originalAppState = AppState.currentState;
-const folderLabel = 'Nombre de la subcarpeta';
-const chooseFolder = () => press('Elegir subcarpeta');
-const propose = () => press('Continuar');
-const confirmDestination = () => press('Confirmar y guardar');
-const enterFolder = async (value: string) =>
-  fireEvent.changeText(await screen.findByLabelText(folderLabel), value);
+const shareCopy = () => press('Compartir copia BC3');
+const shared = 'Copia BC3 lista para compartir';
 
-function androidDownloads() {
+jest.mock('expo-crypto', () => ({
+  ...jest.requireActual('expo-crypto'),
+  digest: async (_algorithm: string, data: Uint8Array) =>
+     
+    Uint8Array.from(require('node:crypto').createHash('sha256').update(data).digest()).buffer,
+}));
+
+function androidShare() {
   jest.replaceProperty(Platform, 'OS', 'android');
-  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(33);
   AppState.currentState = 'active';
   const native = {
-    isCopyEnabled: jest.fn(() => true),
-    reserve: jest.fn(() => lease),
-    choose: jest.fn((_lease: string, _folder: string, basename: string) => ({
-      status: 'selected',
-      token,
-      name: `${basename.slice(0, -4)}${suffix}`,
-    })),
-    write: jest.fn<Promise<string>, [string, string, string, Uint8Array]>(async () => 'completed'),
-    isCurrent: jest.fn(() => true),
-    revoke: jest.fn(() => true),
-    copyRetirementStatus: jest.fn(() => 'drained'),
-    fenceCopyProcess: jest.fn(() => 'revoked'),
-    processRetirementStatus: jest.fn(() => 'revoked'),
+    isShareAvailable: jest.fn(() => true),
+    prepare: jest.fn<Promise<string | null>, [string, Uint8Array, string]>(async () => token),
+    discard: jest.fn(() => true),
+    share: jest.fn<'launched' | 'failed', [string, string]>(() => 'launched'),
   };
-  mockDownloads.mockReturnValue(native);
+  mockShare.mockReturnValue(native);
   if (!mockBinding) throw new Error('Missing fixture authority');
   const registry = createBc3CopyRegistry();
   mockBinding = {
     ...mockBinding,
-    androidDownloads: (source, selection) =>
-      registry.open(source, () => loadAndroidBc3CopyBinding(selection, true)),
+    androidShare: (source) => registry.open(source, () => loadAndroidBc3ShareBinding(true)),
   };
   return native;
 }
@@ -325,10 +315,10 @@ afterEach(() => {
 });
 
 it.each(routes)(
-  'Android propone el nombre nativo exacto en %s antes de escribir',
+  'Android comparte en %s una copia verificada sin costes y sin decir que se guardó',
   async (kind, initialUrl) => {
     setup(kind);
-    const native = androidDownloads();
+    const native = androidShare();
     await renderRouter('./app', { initialUrl });
     await press('Exportar BC3');
     expect(screen.getByText(/PVP: 12\.500 EUR/)).toBeOnTheScreen();
@@ -336,53 +326,38 @@ it.each(routes)(
     expect(
       screen.getByText('Los costes internos son privados y no se exportan.'),
     ).toBeOnTheScreen();
+    expect(screen.getByText('Antes de compartir la copia BC3')).toBeOnTheScreen();
     expect(mockEncodeWindows1252).not.toHaveBeenCalled();
-    expect(native.reserve).not.toHaveBeenCalled();
-    await chooseFolder();
-    expect(screen.getByLabelText(folderLabel)).toHaveDisplayValue('');
-    await enterFolder('../Obras');
-    await propose();
-    expect(screen.getByRole('alert')).toHaveTextContent(/^Escribe un solo nombre de subcarpeta/);
-    await enterFolder('á'.repeat(51));
-    await propose();
-    expect(screen.getByRole('alert')).toHaveTextContent(/^El nombre supera el tamaño permitido/);
-    expect(native.reserve).not.toHaveBeenCalled();
-    expect(native.choose).not.toHaveBeenCalled();
-    await enterFolder('Obras 2026');
-    await propose();
-    expect(native.reserve).toHaveBeenCalledTimes(1);
-    const [reservation, folder, basename] = native.choose.mock.calls[0]!;
-    expect([reservation, folder]).toEqual([lease, 'Obras 2026']);
-    expect(screen.getByText(`Descargas / ${folder}`)).toBeOnTheScreen();
-    expect(screen.getByText(`${basename.slice(0, -4)}${suffix}`)).toBeOnTheScreen();
-    expect(native.write).not.toHaveBeenCalled();
-    expect(mockEncodeWindows1252).not.toHaveBeenCalled();
-    expect(screen.queryByText('Copia BC3 guardada')).toBeNull();
-    await confirmDestination();
-    expect(await screen.findByText('Copia BC3 guardada')).toBeOnTheScreen();
-    expect(native.write).toHaveBeenCalledTimes(1);
-    expect(mockEncodeWindows1252).toHaveBeenCalledTimes(1);
-    expect(native.write).toHaveBeenCalledWith(lease, token, basename, expect.any(Uint8Array));
-    expect(String.fromCharCode(...native.write.mock.calls[0]![3])).not.toMatch(/764321|COSTE/);
+    expect(native.prepare).not.toHaveBeenCalled();
+    await shareCopy();
+    expect(await screen.findByText(shared)).toBeOnTheScreen();
+    expect(screen.queryByText(/Descargas|guardada/)).toBeNull();
+    expect(native.prepare).toHaveBeenCalledTimes(1);
+    const [basename, bytes, digest] = native.prepare.mock.calls[0]!;
+    expect(basename).toMatch(/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}\.bc3$/);
+     
+    const expected = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+    expect(digest).toBe(expected);
+    expect(String.fromCharCode(...bytes)).not.toMatch(/764321|COSTE/);
+    expect(native.share).toHaveBeenCalledWith(token, 'Compartir copia BC3');
+    expect(native.discard).not.toHaveBeenCalled();
     expect(mockOpenCopy).not.toHaveBeenCalled();
   },
 );
 
-it.each(['cerrar', 'sesión', 'foco', 'background', 'registro'])(
-  'Android retira la propuesta por %s sin escribir ni reutilizar destino',
+it.each(['sesión', 'foco', 'background', 'registro'])(
+  'Android no abre la hoja de compartir ni anuncia éxito tras un cambio de %s',
   async (change) => {
     const authority = setup('budget', null);
-    const native = androidDownloads();
+    const native = androidShare();
+    const prepared = deferred<string | null>();
+    native.prepare.mockReturnValue(prepared.promise);
     const background = jest.spyOn(AppState, 'addEventListener');
     await renderRouter('./app', { initialUrl: '/budgets/b1' });
     await press('Exportar BC3');
-    await chooseFolder();
-    await enterFolder('Temporal');
-    await propose();
-    const lateConfirm = (await screen.findByRole('button', { name: 'Confirmar y guardar' })).props
-      .onClick;
-    expect(lateConfirm).toEqual(expect.any(Function));
-    if (change === 'cerrar') await press('Cerrar exportación BC3');
+    await shareCopy();
+    await act(async () => undefined);
+    expect(native.prepare).toHaveBeenCalledTimes(1);
     if (change === 'sesión') await act(async () => authority.returnToSameUid());
     if (change === 'foco') {
       await act(async () => router.push('/budgets/new'));
@@ -399,83 +374,37 @@ it.each(['cerrar', 'sesión', 'foco', 'background', 'registro'])(
           records: records.map((record) => ({ ...record })),
         })),
       );
-    await act(async () => lateConfirm?.({}));
-    expect(native.write).not.toHaveBeenCalled();
-    expect(native.revoke).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('Descargas / Temporal')).toBeNull();
-    expect(screen.queryByText('Copia BC3 guardada')).toBeNull();
-    if (change === 'cerrar') {
-      await press('Exportar BC3');
-      await chooseFolder();
-      expect(screen.getByLabelText(folderLabel)).toHaveDisplayValue('');
-      expect(native.reserve).toHaveBeenCalledTimes(1);
-    }
+    await act(async () => prepared.resolve(token));
+    expect(native.share).not.toHaveBeenCalled();
+    expect(native.discard).toHaveBeenCalledWith(token);
+    expect(screen.queryByText(shared)).toBeNull();
   },
 );
 
-it.each(['API 32', 'sin ABI', 'fallo', 'colisión', 'cierre tardío'])(
+it.each(['sin ABI', 'verificación', 'hoja'])(
   'Android no da falso éxito ni usa iOS: %s',
   async (condition) => {
-    const authority = setup('budget', null);
-    const native = androidDownloads();
-    const write = deferred<string>();
-    if (condition === 'API 32') jest.spyOn(Platform, 'Version', 'get').mockReturnValue(32);
-    if (condition === 'sin ABI') mockDownloads.mockReturnValue(null);
-    if (condition === 'fallo') native.write.mockResolvedValue('failed');
-    if (condition === 'colisión') native.write.mockResolvedValue('collision');
-    if (condition === 'cierre tardío') native.write.mockReturnValue(write.promise);
+    setup('budget', null);
+    const native = androidShare();
+    if (condition === 'sin ABI') mockShare.mockReturnValue(null);
+    if (condition === 'verificación') native.prepare.mockResolvedValue(null);
+    if (condition === 'hoja') native.share.mockReturnValue('failed');
     await renderRouter('./app', { initialUrl: '/budgets/b1' });
     await press('Exportar BC3');
-    if (condition === 'API 32' || condition === 'sin ABI') {
+    if (condition === 'sin ABI') {
       expect(screen.getByRole('alert')).toHaveTextContent(
-        'La copia BC3 en Descargas no está disponible.',
+        'Compartir copia BC3 no está disponible.',
       );
-      expect(native.reserve).not.toHaveBeenCalled();
-      if (condition === 'API 32') expect(mockDownloads).not.toHaveBeenCalled();
+      expect(native.prepare).not.toHaveBeenCalled();
     } else {
-      await chooseFolder();
-      await enterFolder('Obras');
-      await propose();
-      await confirmDestination();
-      if (condition === 'cierre tardío') {
-        await act(async () => authority.loseProof());
-        await act(async () => write.resolve('completed'));
-      } else expect(await screen.findByRole('alert')).toBeOnTheScreen();
+      await shareCopy();
+      expect(await screen.findByRole('alert')).toBeOnTheScreen();
+      if (condition === 'verificación') expect(native.share).not.toHaveBeenCalled();
     }
-    expect(screen.queryByText('Copia BC3 guardada')).toBeNull();
+    expect(screen.queryByText(shared)).toBeNull();
     expect(mockOpenCopy).not.toHaveBeenCalled();
   },
 );
-
-it('el overlay Expo usa su propio ámbito sintético y no arrastra el destino entre fixtures', async () => {
-  const { default: Bc3DownloadsQa } =
-    jest.requireActual<typeof import('../qa/bc3-downloads')>('../qa/bc3-downloads');
-  setup('catalog');
-  const native = androidDownloads();
-  mockBinding = null; // The fixture uses explicit injection, not the product getter.
-  await renderRouter({ _layout: () => <Stack />, index: Bc3DownloadsQa });
-  await press('Exportar BC3');
-  expect(screen.getByText('PVP: 12.50 EUR / ud')).toBeOnTheScreen();
-  await press('Confirmar precios');
-  await chooseFolder();
-  await enterFolder('Solo catalogo QA');
-  await propose();
-  expect(screen.getByText('Descargas / Solo catalogo QA')).toBeOnTheScreen();
-  await press('Invalidar ámbito QA');
-  expect(screen.queryByText('Descargas / Solo catalogo QA')).toBeNull();
-  expect(native.write).not.toHaveBeenCalled();
-
-  await press('Plantilla');
-  await press('Exportar BC3');
-  await press('Confirmar precios');
-  await chooseFolder();
-  expect(screen.getByLabelText(folderLabel)).toHaveDisplayValue('');
-  await enterFolder('Solo plantilla QA');
-  await propose();
-  await confirmDestination();
-  expect(await screen.findByText('Copia BC3 guardada')).toBeOnTheScreen();
-  expect(native.write).toHaveBeenCalledTimes(1);
-});
 
 it('muestra los avisos antes de elegir destino también cuando el PVP ya es verificable', async () => {
   const port = setup('budget', null);
