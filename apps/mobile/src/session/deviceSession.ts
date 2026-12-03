@@ -1,9 +1,10 @@
 import { createMMKV, type MMKV } from 'react-native-mmkv';
-import { getAuth } from '@react-native-firebase/auth';
+import { getAuth, signOut } from '@react-native-firebase/auth';
 import { sessionRevision, sessionUid } from '@bg/app-core/session';
 import { showToast } from '@bg/app-core/toast';
 import { createStore } from 'zustand/vanilla';
 import { invalidateBc3AtStartup } from '../platform/bc3Files';
+import { savePilotUid } from '../platform/firebase';
 import { resetSession } from '../platform/sessionReset';
 import { coordinator, offlineTasks, repositories } from '../state/stores';
 import { nativeSessionAuthority, type AdmittedDeviceSession } from './nativeSessionAuthority';
@@ -15,6 +16,8 @@ import { nativeSessionAuthority, type AdmittedDeviceSession } from './nativeSess
  */
 const LAST_UID_KEY = 'session.lastUid';
 const PENDING_WIPE_KEY = 'session.pendingWipe';
+/** Save pilot: the foreign account signed out; keep the pilot account's local data (BG-018). */
+const FOREIGN_SIGN_OUT_KEY = 'session.foreignSignOut';
 type PendingWipe = { uid: string; signOut: boolean };
 let deviceState: MMKV | null = null;
 function state(): MMKV {
@@ -108,13 +111,42 @@ export function reconcileDeviceSession(
       if (!current()) return null;
     }
     const previous = deviceSessionUid() ?? sessionUid();
-    if (previous && previous !== nextUid) await wipeDevice({ uid: previous, signOut: false });
+    const pilotUid = savePilotUid();
+    // Only a pilot build, after the foreign account's own Auth sign-out, keeps the pilot's data.
+    const keepPilot =
+      nextUid === null &&
+      pilotUid !== null &&
+      previous === pilotUid &&
+      state().getString(FOREIGN_SIGN_OUT_KEY) === pilotUid;
+    state().remove(FOREIGN_SIGN_OUT_KEY);
+    if (previous && previous !== nextUid && !keepPilot)
+      await wipeDevice({ uid: previous, signOut: false });
     if (!current()) return null;
     if (nextUid) nativeSessionAuthority.assertPrivateAdmission();
     invalidateBc3AtStartup();
     if (nextUid) state().set(LAST_UID_KEY, nextUid);
-    else state().remove(LAST_UID_KEY);
+    else if (!keepPilot) state().remove(LAST_UID_KEY);
     return nativeSessionAuthority.admit(nextUid);
+  });
+}
+
+/**
+ * Save pilot build with another account signed in: that account is never admitted, so its only
+ * exit is the Auth sign-out. Nothing is flushed or wiped, and the pilot account's data stays.
+ */
+export function signOutForeignAccount(foreignUid: string): Promise<void> {
+  return serial(async () => {
+    const pilotUid = savePilotUid();
+    if (pilotUid === null || foreignUid === pilotUid) return;
+    if (getAuth().currentUser?.uid !== foreignUid) return;
+    const previous = deviceSessionUid();
+    if (previous === pilotUid) state().set(FOREIGN_SIGN_OUT_KEY, pilotUid);
+    try {
+      await signOut(getAuth());
+    } catch (error) {
+      state().remove(FOREIGN_SIGN_OUT_KEY);
+      throw error;
+    }
   });
 }
 

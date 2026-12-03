@@ -15,10 +15,19 @@ import { isSessionCurrent, sessionRevision } from '@bg/app-core/session';
 import { fenceMobileBc3Copy } from '../platform/bc3CopyRuntime.internal';
 import { coordinator, offlineTasks, repositories, useAuthStore } from '../state/stores';
 import { SessionContext, type Session } from './context';
-import { deviceWipeFailure, reconcileDeviceSession } from './deviceSession';
+import { savePilotUid } from '../platform/firebase';
+import { deviceWipeFailure, reconcileDeviceSession, signOutForeignAccount } from './deviceSession';
 import { nativeSessionAuthority, type AdmittedDeviceSession } from './nativeSessionAuthority';
 
 const RESET_ERROR = 'No se ha podido borrar la sesión anterior de este dispositivo.';
+const FOREIGN_ACCOUNT =
+  'Esta compilación de prueba solo admite la cuenta del piloto. Cierra esta sesión para continuar.';
+const FOREIGN_SIGN_OUT_ERROR = 'No se ha podido cerrar la sesión. Vuelve a intentarlo.';
+
+function isForeignAccount(uid: string | null) {
+  const pilotUid = savePilotUid();
+  return uid !== null && pilotUid !== null && uid !== pilotUid;
+}
 
 /**
  * Mobile counterpart of the web's `App` session effects: one auth subscription (`@bg/app-core`
@@ -36,6 +45,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     admitted: AdmittedDeviceSession | null;
     error: string | null;
   } | null>(null);
+  const [foreignSignOutFailed, setForeignSignOutFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const retryRequested = useRef(false);
   const failure = useSyncExternalStore(deviceWipeFailure.subscribe, deviceWipeFailure.getState);
@@ -106,6 +116,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       incarnation === nativeSessionAuthority.incarnation() &&
       (getAuth().currentUser?.uid ?? null) === uid;
     if (!current()) return;
+    // Never admit, load or wipe for a foreign account in a save pilot build.
+    if (isForeignAccount(uid)) return;
     const retry = retryRequested.current;
     retryRequested.current = false;
     reconcileDeviceSession(uid, retry).then(
@@ -143,8 +155,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setDevice(null);
     setAttempt((value) => value + 1);
   }, []);
-  const current = device?.uid === uid && device.incarnation === incarnation ? device : null;
-  const resetError = failure ? toUserMessage(failure.error, RESET_ERROR) : (current?.error ?? null);
+  const foreignUid = resolved && isForeignAccount(uid) ? uid : null;
+  const current =
+    !foreignUid && device?.uid === uid && device.incarnation === incarnation ? device : null;
+  const signOutForeign = useCallback(() => {
+    if (!foreignUid) return;
+    setForeignSignOutFailed(null);
+    signOutForeignAccount(foreignUid).catch(() => setForeignSignOutFailed(foreignUid));
+  }, [foreignUid]);
+  const resetError = foreignUid
+    ? foreignSignOutFailed === foreignUid
+      ? FOREIGN_SIGN_OUT_ERROR
+      : FOREIGN_ACCOUNT
+    : failure
+      ? toUserMessage(failure.error, RESET_ERROR)
+      : (current?.error ?? null);
   const value = useMemo<Session>(
     () => ({
       status: !resolved ? 'loading' : uid ? 'signedIn' : 'signedOut',
@@ -152,9 +177,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       admitted: resetError ? null : (current?.admitted ?? null),
       deviceReady: resolved && current !== null && resetError === null,
       resetError,
-      retryReset,
+      retryReset: foreignUid ? signOutForeign : retryReset,
+      ...(foreignUid ? { retryLabel: 'Cerrar sesión' } : {}),
     }),
-    [resolved, uid, current, resetError, retryReset],
+    [resolved, uid, current, resetError, retryReset, foreignUid, signOutForeign],
   );
   return <SessionContext value={value}>{children}</SessionContext>;
 }

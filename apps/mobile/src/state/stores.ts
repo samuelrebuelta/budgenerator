@@ -30,7 +30,11 @@ import {
 } from '../platform/appCore';
 import type { NativeUser } from '../platform/authSdk';
 import { createNativeRepositories } from '../platform/repositories';
-import { isOrdinaryBudgetCreationEnabled } from '../platform/firebase';
+import {
+  isOrdinaryBudgetCreationEnabled,
+  ordinaryCreationMode,
+  savePilotUid,
+} from '../platform/firebase';
 import { isBudgetConsultationDemo } from '../platform/legacyBudgetDemo';
 import { clearSetupDraft, setupDraftStorage } from '../platform/draftStorage';
 import { budgetJournalQa } from '@mobile/budget-journal-qa';
@@ -127,10 +131,17 @@ const budget = createBudgetStore({
     !isBudgetConsultationDemo() && {
       ordinaryCreation: {
         enabled: isOrdinaryBudgetCreationEnabled(),
+        blocked: ordinaryCreationMode() === 'blocked',
         capture(uid: string) {
           const admitted = nativeSessionAuthority.captureAdmission(uid);
           const notWiping = captureDeviceWipeGuard();
-          return () => admitted() && notWiping() && getAuth().currentUser?.uid === uid;
+          const pilotUid = savePilotUid();
+          return () =>
+            admitted() &&
+            notWiping() &&
+            (pilotUid === null || pilotUid === uid) &&
+            getAuth().currentUser?.uid === uid &&
+            (pilotUid === null || getAuth().currentUser?.tenantId === null);
         },
         acknowledgeBudgetCreation: user.store.getState().acknowledgeBudgetCreation,
         inspect: repositories.budget.inspectOrdinaryBudgetCreation,

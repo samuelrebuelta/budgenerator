@@ -73,13 +73,14 @@ function returnPathFromRoute(
 export default function AppLayout() {
   const pathname = usePathname();
   const searchParams = useGlobalSearchParams<Record<string, string | string[]>>();
-  const { status, uid, deviceReady, resetError, retryReset } = useSession();
+  const { status, uid, deviceReady, resetError, retryReset, retryLabel } = useSession();
   const session = useSessionStore();
   const online = useNetworkStore((state) => state.online);
   const browserOnline = useNetworkStore((state) => state.browserOnline);
   if (status === 'loading')
     return online ? <LoadingScreen /> : <LoadingScreen message={OFFLINE_RESTORE} />;
-  if (resetError) return <LoadingScreen error={resetError} onRetry={retryReset} />;
+  if (resetError)
+    return <LoadingScreen error={resetError} onRetry={retryReset} retryLabel={retryLabel} />;
   if (status === 'signedOut') {
     if (!deviceReady) return <LoadingScreen />;
     const returnTo = returnPathFromRoute(pathname, searchParams);

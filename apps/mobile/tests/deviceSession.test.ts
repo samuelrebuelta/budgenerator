@@ -2,6 +2,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { getAuth, signOut } from '@react-native-firebase/auth';
 import { OFFLINE_TASK_OPS_KEY } from '../src/features/projects/offlineTasks';
 import * as copyRuntime from '../src/platform/bc3CopyRuntime.internal';
+import * as firebasePlatform from '../src/platform/firebase';
 import * as sessionReset from '../src/platform/sessionReset';
 import { existingUserStorage, userStorage } from '../src/platform/userStorage';
 import {
@@ -10,6 +11,7 @@ import {
   reconcileDeviceSession,
   signOutAndWipe,
 } from '../src/session';
+import { signOutForeignAccount } from '../src/session/deviceSession';
 import { coordinator, repositories, useAuthStore } from '../src/state/stores';
 import {
   createNativeSessionAuthority,
@@ -294,4 +296,52 @@ describe('journal RGPD (D3)', () => {
       expect(remote).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('BG-018 piloto de Guardar con otra cuenta', () => {
+  it('la cuenta ajena solo cierra su sesión Auth y no purga los datos del piloto', async () => {
+    const pilot = 'pilot-save-a';
+    jest.spyOn(firebasePlatform, 'savePilotUid').mockReturnValue(pilot);
+    await admit(fakeUser(pilot));
+    userStorage(pilot).set('draft', 'borrador del piloto');
+    const reset = jest.spyOn(sessionReset, 'resetSession');
+
+    emitAuthUser(fakeUser('foreign-b'));
+    await signOutForeignAccount('foreign-b');
+    expect(getAuth().currentUser).toBeNull();
+    await reconcileDeviceSession(null);
+
+    expect(reset).not.toHaveBeenCalled();
+    expect(existingUserStorage(pilot)?.getString('draft')).toBe('borrador del piloto');
+    expect(deviceSessionUid()).toBe(pilot);
+    // The pilot account comes back without a D3 wipe of its own data.
+    setMockUser(fakeUser(pilot));
+    await reconcileDeviceSession(pilot);
+    expect(existingUserStorage(pilot)?.getString('draft')).toBe('borrador del piloto');
+  });
+
+  it('no aplica a la propia cuenta del piloto ni fuera de un build piloto', async () => {
+    const pilot = 'pilot-save-b';
+    const pilotUid = jest.spyOn(firebasePlatform, 'savePilotUid').mockReturnValue(pilot);
+    await admit(fakeUser(pilot));
+    await signOutForeignAccount(pilot);
+    expect(getAuth().currentUser?.uid).toBe(pilot);
+
+    pilotUid.mockReturnValue(null);
+    userStorage(pilot).set('draft', 'x');
+    emitAuthUser(fakeUser('foreign-c'));
+    await signOutForeignAccount('foreign-c');
+    expect(getAuth().currentUser?.uid).toBe('foreign-c');
+  });
+
+  it('un cierre normal de sesión sin marca del piloto sigue purgando (D3)', async () => {
+    const pilot = 'pilot-save-c';
+    jest.spyOn(firebasePlatform, 'savePilotUid').mockReturnValue(pilot);
+    await admit(fakeUser(pilot));
+    userStorage(pilot).set('draft', 'x');
+    emitAuthUser(null);
+    await reconcileDeviceSession(null);
+    expect(existingUserStorage(pilot)).toBeNull();
+    expect(deviceSessionUid()).toBeNull();
+  });
 });

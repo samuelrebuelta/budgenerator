@@ -1,0 +1,67 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseSavePilot } from '../src/platform/savePilot';
+
+const { readSavePilot } = require('../bg018-save-pilot.cjs') as {
+  readSavePilot(env: Record<string, string | undefined>): unknown;
+};
+
+const valid = {
+  version: 1,
+  uid: 'Zq3xK9vB2mN7pL4tR8sW1yH6uE5c',
+  firebaseProjectId: 'budgenerator',
+  sourceSha: 'a'.repeat(40),
+  rulesSha: 'b'.repeat(64),
+};
+
+describe('BG-018 piloto de Guardar', () => {
+  it('sin descriptor no configura piloto', () => {
+    expect(parseSavePilot(undefined)).toBeUndefined();
+    expect(readSavePilot({})).toBeUndefined();
+    expect(readSavePilot({ BG018_SAVE_PILOT: '' })).toBeUndefined();
+  });
+
+  it('acepta solo el descriptor exacto', () => {
+    expect(parseSavePilot(valid)).toEqual(valid);
+    expect(Object.isFrozen(parseSavePilot(valid))).toBe(true);
+  });
+
+  it.each([
+    ['nulo', null],
+    ['lista', [valid]],
+    ['marca de inválido', { invalid: true }],
+    ['clave extra', { ...valid, tenant: null }],
+    ['falta una clave', { ...valid, rulesSha: undefined }],
+    ['versión', { ...valid, version: 2 }],
+    ['proyecto', { ...valid, firebaseProjectId: 'demo-budgenerator' }],
+    ['UID con tenant', { ...valid, uid: 'tenant:Zq3xK9vB2mN7pL4tR8sW1yH6uE5c' }],
+    ['UID corto', { ...valid, uid: 'abc' }],
+    ['SHA de código', { ...valid, sourceSha: 'A'.repeat(40) }],
+    ['SHA de Rules', { ...valid, rulesSha: 'b'.repeat(63) }],
+  ])('un piloto configurado con %s es inválido', (_label, value) => {
+    expect(parseSavePilot(value)).toBe('invalid');
+  });
+
+  it('el build embebe el descriptor solo en production y marca como inválido lo ilegible', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bg018-pilot-'));
+    try {
+      const path = join(dir, 'pilot.json');
+      writeFileSync(path, JSON.stringify(valid));
+      expect(readSavePilot({ BG018_SAVE_PILOT: path, APP_VARIANT: 'production' })).toEqual(valid);
+      expect(readSavePilot({ BG018_SAVE_PILOT: path, APP_VARIANT: 'preview' })).toEqual({
+        invalid: true,
+      });
+      expect(readSavePilot({ BG018_SAVE_PILOT: path })).toEqual({ invalid: true });
+      writeFileSync(path, '{');
+      expect(readSavePilot({ BG018_SAVE_PILOT: path, APP_VARIANT: 'production' })).toEqual({
+        invalid: true,
+      });
+      expect(
+        readSavePilot({ BG018_SAVE_PILOT: join(dir, 'nope.json'), APP_VARIANT: 'production' }),
+      ).toEqual({ invalid: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

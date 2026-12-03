@@ -7,6 +7,7 @@ import Constants from 'expo-constants';
 import { isStarterDemoEnvironment } from '@bg/domain/catalog/starter/releaseEnvironment';
 import { isLocalSetupEmulator, type StarterRelease } from '../../setup-release.cjs';
 import { appVariant } from './variant';
+import { parseSavePilot, type SavePilot } from './savePilot';
 
 /** Callables live in Madrid, as on the web (`src/shared/firebase/functions.ts`). */
 export const FUNCTIONS_REGION = 'europe-southwest1';
@@ -67,8 +68,52 @@ export function isLocalBc3ImportEnabled() {
   );
 }
 
-/** Release OFF. Do not add a production branch until the exact integrated Rules are verified. */
+/** Descriptor embedded by `BG018_SAVE_PILOT`; see `bg018-save-pilot.cjs`. */
+export function savePilot(): SavePilot | 'invalid' | undefined {
+  return parseSavePilot(Constants.expoConfig?.extra?.bg018SavePilot);
+}
+
+/**
+ * Release QA runtime for the save pilot: packaged JavaScript of the production app against the
+ * real `budgenerator` project. The script URL is a fail-closed condition, not proof of the code
+ * that ran; that proof belongs to the Release QA of the exact binary.
+ */
+function isSavePilotRuntime() {
+  return (
+    !__DEV__ &&
+    appVariant === 'production' &&
+    Constants.expoConfig?.updates?.enabled === false &&
+    !Constants.expoConfig?.hostUri &&
+    !connected &&
+    getApp().options.projectId === 'budgenerator' &&
+    hasEmbeddedJavaScript()
+  );
+}
+
+/**
+ * `off`: no pilot configured, the previous writer stays. `pilot`: only the pilot UID may use the
+ * new writer. `blocked`: a configured pilot that cannot be trusted; Guardar is refused.
+ */
+export function ordinaryCreationMode(): 'off' | 'demo' | 'pilot' | 'blocked' {
+  if (isDemoOrdinaryBudgetCreation()) return 'demo';
+  const pilot = savePilot();
+  if (pilot === undefined) return 'off';
+  return pilot !== 'invalid' && isSavePilotRuntime() ? 'pilot' : 'blocked';
+}
+
+/** UID allowed by a valid save pilot in its runtime; `null` when no account restriction applies. */
+export function savePilotUid(): string | null {
+  const pilot = savePilot();
+  return ordinaryCreationMode() === 'pilot' && pilot && pilot !== 'invalid' ? pilot.uid : null;
+}
+
 export function isOrdinaryBudgetCreationEnabled() {
+  const mode = ordinaryCreationMode();
+  return mode === 'demo' || mode === 'pilot';
+}
+
+/** Local QA only. */
+function isDemoOrdinaryBudgetCreation() {
   return (
     process.env.EXPO_PUBLIC_BG018_ORDINARY_CREATION_DEMO === 'true' &&
     __DEV__ &&

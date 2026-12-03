@@ -13,6 +13,8 @@ export interface Session {
   /** The previous account could not be wiped; the session stays blocked until a retry works. */
   resetError: string | null;
   retryReset: () => void;
+  /** Action label for `retryReset`; the save pilot uses it to sign out a foreign account. */
+  retryLabel?: string;
 }
 
 export const SessionContext = createContext<Session>({

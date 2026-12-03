@@ -10,7 +10,7 @@ import { LoadingScreen } from '../../src/ui';
  * deep link (`returnTo`) or falls back to the entry route (D8).
  */
 export default function AuthLayout() {
-  const { status, deviceReady, resetError, retryReset } = useSession();
+  const { status, deviceReady, resetError, retryReset, retryLabel } = useSession();
   const { returnTo } = useGlobalSearchParams<{ returnTo?: string | string[] }>();
   const validReturn =
     typeof returnTo === 'string' ? safeNotificationLoginReturnPath(returnTo) : null;
@@ -28,7 +28,8 @@ export default function AuthLayout() {
     if (savedReturn !== null) setSavedReturn(null);
   }
 
-  if (!deviceReady) return <LoadingScreen error={resetError} onRetry={retryReset} />;
+  if (!deviceReady)
+    return <LoadingScreen error={resetError} onRetry={retryReset} retryLabel={retryLabel} />;
   if (status === 'signedIn')
     return <Redirect href={redirectHref ?? ((savedReturn ?? '/') as Href)} />;
   return (

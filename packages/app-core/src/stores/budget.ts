@@ -186,6 +186,8 @@ export interface BudgetStoreOptions {
   /** Native ordinary creation. Not composed with a legacy/QA journal. */
   ordinaryCreation?: {
     enabled: boolean;
+    /** A configured pilot that cannot be trusted: refuse every new budget, never fall back. */
+    blocked?: boolean;
     capture(uid: string): () => boolean;
     acknowledgeBudgetCreation(uid: string, revision: number, receipt: BudgetCreationReceipt): void;
     inspect: BudgetRepository['inspectOrdinaryBudgetCreation'];
@@ -326,6 +328,8 @@ const DRAFT_PENDING_LIMIT =
   'Hay demasiadas altas pendientes. Resuelve un guardado antes de iniciar otro.';
 const DRAFT_COPY_CONFLICT =
   'No se pudo cotejar la copia local del borrador. Conservamos ambas copias sin sobrescribirlas.';
+const ORDINARY_CREATION_BLOCKED =
+  'Esta compilación de prueba no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo.';
 
 /** The server committed the budget; only verifying or clearing the local copy failed. */
 export class ConfirmedDraftStorageError extends UserFacingError {
@@ -1262,6 +1266,8 @@ export function createBudgetStore({
         const key = get().draftKey;
         if (!draft || !uid || (key !== 'budget' && !key?.startsWith('budget:lead:')))
           return Promise.resolve('');
+        if (ordinaryCreation?.blocked)
+          return Promise.reject(new UserFacingError(ORDINARY_CREATION_BLOCKED));
         try {
           assertNotSuspendedOrdinary(key);
         } catch (error) {

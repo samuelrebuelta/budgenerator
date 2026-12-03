@@ -1,6 +1,7 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 import { assertStarterRelease } from './setup-release.cjs';
 import { isBudgetJournalQaBuild } from './budget-journal-qa.cjs';
+import { readSavePilot } from './bg018-save-pilot.cjs';
 
 /**
  * Dynamic Expo config (BG-014 §7.3). `APP_VARIANT` selects the build:
@@ -26,6 +27,7 @@ function readVariant(): AppVariant {
 const variant = readVariant();
 const starterSetup = assertStarterRelease(process.env);
 const budgetJournalQa = isBudgetJournalQaBuild(process.env);
+const bg018SavePilot = readSavePilot(process.env);
 
 const byVariant = {
   development: { name: 'BudGenerator Dev', suffix: '.dev' },
@@ -163,5 +165,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
   ],
   experiments: { typedRoutes: true },
-  extra: { appVariant: variant, starterSetup, ...(budgetJournalQa ? { budgetJournalQa } : {}) },
+  extra: {
+    appVariant: variant,
+    starterSetup,
+    ...(budgetJournalQa ? { budgetJournalQa } : {}),
+    ...(bg018SavePilot ? { bg018SavePilot } : {}),
+  },
 });

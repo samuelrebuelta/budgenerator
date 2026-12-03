@@ -12,12 +12,20 @@ export interface LoadingScreenProps {
   /** Sanitized support detail, shown only alongside an error. */
   diagnostic?: string | null;
   onRetry?: () => void;
+  /** Label of the `onRetry` button. */
+  retryLabel?: string;
   /** Status text without a spinner (the web's «Abriendo la última copia guardada…»). */
   message?: string;
 }
 
 /** Equivalent of the web's `LoadingScreen` and offline restore status of `AuthGuard`. */
-export function LoadingScreen({ error, diagnostic, onRetry, message }: LoadingScreenProps) {
+export function LoadingScreen({
+  error,
+  diagnostic,
+  onRetry,
+  retryLabel = 'Reintentar',
+  message,
+}: LoadingScreenProps) {
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.content} accessibilityLiveRegion="polite">
@@ -31,7 +39,7 @@ export function LoadingScreen({ error, diagnostic, onRetry, message }: LoadingSc
                 Diagnóstico: {diagnostic}
               </Text>
             ) : null}
-            {onRetry ? <Button label="Reintentar" variant="secondary" onPress={onRetry} /> : null}
+            {onRetry ? <Button label={retryLabel} variant="secondary" onPress={onRetry} /> : null}
           </>
         ) : message ? (
           <Text tone="muted" variant="label" style={styles.center}>
