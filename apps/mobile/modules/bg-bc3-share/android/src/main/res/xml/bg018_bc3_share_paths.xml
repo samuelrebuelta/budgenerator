@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-  <cache-path name="bc3" path="bc3-share/" />
+  <!-- Only handed-off copies: pending (unverified or unshared) copies are never served. -->
+  <cache-path name="bc3" path="bc3-share/shared/" />
 </paths>

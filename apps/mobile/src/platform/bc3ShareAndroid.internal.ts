@@ -8,12 +8,22 @@ export interface Bc3ShareNative {
   isShareAvailable(): boolean;
   prepare(basename: string, bytes: Uint8Array, sha256: string): Promise<string | null>;
   discard(token: string): boolean;
+  discardAll(): boolean;
+  /** Exact evidence: no pending copy left that no live token owns. */
+  isolation(): string;
   share(token: string, title: string): 'launched' | 'failed';
 }
 
 type Operation = Parameters<Bc3CopyPort['revoke']>[0];
 
-const methods = ['isShareAvailable', 'prepare', 'discard', 'share'] as const;
+const methods = [
+  'isShareAvailable',
+  'prepare',
+  'discard',
+  'discardAll',
+  'isolation',
+  'share',
+] as const;
 const token = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const SHARE_TITLE = 'Compartir copia BC3';
 
@@ -112,16 +122,38 @@ export function createAndroidBc3ShareBinding(native: Bc3ShareNative): Bc3CopyBin
   };
 }
 
-/** Android 8+ with the native module present. OFF unless the caller enables it explicitly. */
-export function loadAndroidBc3ShareBinding(enabled = false): Bc3CopyBinding | null {
-  if (!enabled || Platform.OS !== 'android') return null;
+function readShareNative(): Bc3ShareNative | null {
+  if (Platform.OS !== 'android') return null;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { requireOptionalNativeModule } = require('expo') as typeof import('expo');
     const native = requireOptionalNativeModule<unknown>('Bg018Bc3Share');
-    if (!isShareNative(native) || native.isShareAvailable() !== true) return null;
-    return createAndroidBc3ShareBinding(native);
+    return isShareNative(native) && native.isShareAvailable() === true ? native : null;
   } catch {
     return null;
+  }
+}
+
+/** Android 8+ with the native module present. OFF unless the caller enables it explicitly. */
+export function loadAndroidBc3ShareBinding(enabled = false): Bc3CopyBinding | null {
+  if (!enabled) return null;
+  const native = readShareNative();
+  return native ? createAndroidBc3ShareBinding(native) : null;
+}
+
+/** Whether this binary ships the share module: decides if its isolation port is installed. */
+export function hasAndroidBc3Share(): boolean {
+  return readShareNative() !== null;
+}
+
+/**
+ * Durable isolation evidence from native storage, read without waiting for I/O of another app.
+ * Anything but an exact `clear` (missing module, exception, malformed answer) is `unknown`.
+ */
+export function readAndroidBc3ShareIsolation(): 'clear' | 'unknown' {
+  try {
+    return readShareNative()?.isolation() === 'clear' ? 'clear' : 'unknown';
+  } catch {
+    return 'unknown';
   }
 }

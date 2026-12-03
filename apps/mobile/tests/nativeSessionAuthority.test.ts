@@ -208,3 +208,58 @@ it('un registro pendiente impide otro login y su respuesta tardía no vuelve a p
     stop();
   }
 });
+
+describe('puerto de aislamiento de copia', () => {
+  it('sin puerto en el binario («none») admite la cuenta pero no habilita la copia', () => {
+    const authority = createNativeSessionAuthority({
+      fenceCopy: () => {
+        throw new Error('sin registro');
+      },
+      readCopyIsolation: () => 'none',
+    });
+    const incarnation = authority.observeAuth('a');
+    authority.markReconciled(incarnation);
+    expect(() => authority.assertPrivateAdmission()).not.toThrow();
+    expect(authority.readCopyIncarnation()).toBeNull();
+  });
+
+  it('con puerto exacto «clear» habilita la copia de la encarnación reconciliada', () => {
+    const authority = createNativeSessionAuthority({
+      fenceCopy: () => {},
+      readCopyIsolation: () => 'clear',
+    });
+    const incarnation = authority.observeAuth('a');
+    expect(() => authority.assertPrivateAdmission()).not.toThrow();
+    authority.markReconciled(incarnation);
+    expect(authority.readCopyIncarnation()).toBe(incarnation);
+  });
+
+  it.each([
+    ['desconocido', () => 'unknown' as const],
+    [
+      'excepción',
+      () => {
+        throw new Error('nativo');
+      },
+    ],
+  ])('un puerto %s bloquea la admisión y la copia', (_label, readCopyIsolation) => {
+    const authority = createNativeSessionAuthority({ fenceCopy: () => {}, readCopyIsolation });
+    const incarnation = authority.observeAuth('a');
+    authority.markReconciled(incarnation);
+    expect(() => authority.assertPrivateAdmission()).toThrow(/aislamiento de la copia BC3/);
+    expect(authority.readCopyIncarnation()).toBeNull();
+  });
+
+  it('una cerca fallida con puerto instalado no se da por limpia', () => {
+    const authority = createNativeSessionAuthority({
+      fenceCopy: () => {
+        throw new Error('cerca');
+      },
+      readCopyIsolation: () => 'clear',
+    });
+    const incarnation = authority.observeAuth('a');
+    authority.markReconciled(incarnation);
+    expect(() => authority.assertPrivateAdmission()).toThrow();
+    expect(authority.readCopyIncarnation()).toBeNull();
+  });
+});

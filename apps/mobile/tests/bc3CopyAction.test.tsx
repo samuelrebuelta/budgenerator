@@ -296,6 +296,8 @@ function androidShare() {
     isShareAvailable: jest.fn(() => true),
     prepare: jest.fn<Promise<string | null>, [string, Uint8Array, string]>(async () => token),
     discard: jest.fn(() => true),
+    discardAll: jest.fn(() => true),
+    isolation: jest.fn(() => 'clear'),
     share: jest.fn<'launched' | 'failed', [string, string]>(() => 'launched'),
   };
   mockShare.mockReturnValue(native);

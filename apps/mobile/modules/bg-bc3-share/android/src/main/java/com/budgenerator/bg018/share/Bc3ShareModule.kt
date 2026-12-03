@@ -6,7 +6,7 @@ import androidx.core.content.FileProvider
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-/** Private FileProvider limited to `cache/bc3-share/` (see `bg018_bc3_share_paths.xml`). */
+/** Private FileProvider limited to `cache/bc3-share/shared/` (see `bg018_bc3_share_paths.xml`). */
 class Bc3ShareFileProvider : FileProvider()
 
 /**
@@ -37,6 +37,11 @@ class Bc3ShareModule : Module() {
 
     Function("discard") { token: String -> store()?.discard(token) ?: true }
 
+    Function("discardAll") { store()?.discardAll() ?: true }
+
+    /** Exact evidence for the session authority: "clear" or "unknown", never inferred. */
+    Function("isolation") { store()?.isolation() ?: Bc3ShareStore.UNKNOWN }
+
     Function("share") { token: String, title: String ->
       val activity = appContext.currentActivity ?: return@Function "failed"
       val file = store()?.take(token) ?: return@Function "failed"
@@ -59,7 +64,7 @@ class Bc3ShareModule : Module() {
         activity.startActivity(chooser)
         "launched"
       } catch (_: Exception) {
-        file.parentFile?.deleteRecursively()
+        store()?.dropShared(file)
         "failed"
       }
     }

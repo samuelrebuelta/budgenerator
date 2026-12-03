@@ -1,7 +1,10 @@
+import { Platform } from 'react-native';
 import { createStore } from 'zustand/vanilla';
 import { fenceMobileBc3Copy } from '../platform/bc3CopyRuntime.internal';
 
 type CopyIsolation = 'clear' | 'isolated' | 'unknown';
+/** `none`: this binary composes no copy port, so there is no copy debt to prove or fence. */
+type CopyPortIsolation = CopyIsolation | 'none';
 
 export type AdmittedDeviceSession = Readonly<{ uid: string; incarnation: symbol }>;
 
@@ -9,7 +12,7 @@ interface NativeSessionAuthorityPorts {
   /** Synchronous logical invalidation only: its return is not retirement evidence. */
   fenceCopy(): void;
   /** Optional exact, durable evidence. Never install a process/PID/timeout-based probe here. */
-  readCopyIsolation?(): CopyIsolation;
+  readCopyIsolation?(): CopyPortIsolation;
 }
 
 export function createNativeSessionAuthority({
@@ -35,10 +38,11 @@ export function createNativeSessionAuthority({
     }
   }
 
-  function isolation(): CopyIsolation {
+  function isolation(): CopyPortIsolation {
     try {
-      const status = !copyFenceFailed && readCopyIsolation?.();
-      if (status === 'clear' || status === 'isolated') return status;
+      const status = readCopyIsolation?.();
+      if (status === 'none') return status;
+      if (!copyFenceFailed && (status === 'clear' || status === 'isolated')) return status;
     } catch {
       // Do not surface native diagnostics or infer clean from an unavailable probe.
     }
@@ -90,8 +94,8 @@ export function createNativeSessionAuthority({
     isAdmitted: (session: AdmittedDeviceSession) => admitted === session,
     invalidateCopy,
     assertPrivateAdmission() {
-      // Product has never admitted a copy. No durable port is composed, and OFF is not evidence
-      // that an installed port's debt disappeared. An installed but unreadable port fails closed.
+      // OFF is not evidence that an installed port's debt disappeared: an installed but
+      // unreadable port fails closed.
       if (readCopyIsolation && isolation() === 'unknown')
         throw new Error('No se puede confirmar el aislamiento de la copia BC3 anterior.');
     },
@@ -104,8 +108,21 @@ export function createNativeSessionAuthority({
   };
 }
 
-// Reuse the local registry. Do not mount the detector, read a process status or install a debt
-// backend until the native protocol can prove exact settlement. Product export stays OFF.
+/**
+ * Android «Compartir copia BC3» is the only composed copy port: its native store proves that no
+ * pending copy survives outside a live token, so its isolation is exact. iOS keeps no port, so
+ * its copy stays OFF (`readCopyIncarnation` is always null there).
+ */
+function readAndroidShareIsolation(): CopyPortIsolation {
+  if (Platform.OS !== 'android') return 'none';
+  const share =
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('../platform/bc3ShareAndroid.internal') as typeof import('../platform/bc3ShareAndroid.internal');
+  // Probed on demand (admission, copy session), never while the module graph loads.
+  return share.hasAndroidBc3Share() ? share.readAndroidBc3ShareIsolation() : 'none';
+}
+
 export const nativeSessionAuthority = createNativeSessionAuthority({
   fenceCopy: () => fenceMobileBc3Copy(),
+  readCopyIsolation: readAndroidShareIsolation,
 });
