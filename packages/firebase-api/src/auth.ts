@@ -10,6 +10,13 @@ export interface AuthRepositoryOptions<TUser extends AuthUserLike> {
   guardMutation?: MutationGuard;
   /** Admin claim read timeout; the session never waits longer for it offline. */
   adminClaimTimeoutMs?: number;
+  /** Mobile's D3 owns the sign-out and checks the original Auth incarnation after local wipe. */
+  signOutAfterDeletion?: boolean;
+}
+
+interface AccountDeletionSession {
+  uid: string;
+  isCurrent(): boolean;
 }
 
 /**
@@ -22,6 +29,7 @@ export function createAuthRepository<TUser extends AuthUserLike>({
   functions,
   guardMutation = unguardedMutation,
   adminClaimTimeoutMs = 4000,
+  signOutAfterDeletion = true,
 }: AuthRepositoryOptions<TUser>) {
   function signInWithEmail(email: string, password: string) {
     return sdk.signInWithEmailAndPassword(auth, email, password);
@@ -69,22 +77,45 @@ export function createAuthRepository<TUser extends AuthUserLike>({
     }
   }
 
-  async function reauthenticate(password: string) {
+  async function reauthenticate(password: string, assertSession: () => void) {
+    assertSession();
     const user = auth.currentUser;
     if (!user || !user.email) throw new Error('No authenticated user');
     await sdk.reauthenticateWithCredential(user, sdk.emailCredential(user.email, password));
     // The callable checks `auth_time`; make sure the new token is used.
+    assertSession();
     await user.getIdToken(true);
+    return user.uid;
   }
 
-  /** RGPD erasure: requires the password again, then deletes all data and the account. */
-  async function deleteAccount(password: string) {
-    await reauthenticate(password);
-    const call = functions.httpsCallable<void, { deleted: true }>('deleteAccount', {
-      timeout: 300_000,
+  /** RGPD erasure. Mobile journals the wipe after validation, immediately before dispatch. */
+  async function deleteAccount(
+    password: string,
+    beforeDispatch?: (uid: string) => void,
+    session?: AccountDeletionSession,
+  ) {
+    const assertSession = () => {
+      if (
+        (!signOutAfterDeletion && (!session || !beforeDispatch)) ||
+        (session && (auth.currentUser?.uid !== session.uid || !session.isCurrent()))
+      )
+        throw new Error('La sesión de la cuenta ha cambiado.');
+    };
+    const uid = await reauthenticate(password, assertSession);
+    const call = functions.httpsCallable<{ expectedUid: string }, { deleted: true }>(
+      'deleteAccount',
+      {
+        timeout: 300_000,
+      },
+    );
+    await runGuarded(guardMutation, () => {
+      assertSession();
+      if (auth.currentUser?.uid !== uid) throw new Error('No authenticated user');
+      beforeDispatch?.(uid);
+      return call({ expectedUid: uid });
     });
-    await runGuarded(guardMutation, () => call());
-    await sdk.signOut(auth).catch(() => undefined);
+    if (signOutAfterDeletion && auth.currentUser?.uid === uid)
+      await sdk.signOut(auth).catch(() => undefined);
   }
 
   /** RGPD access: JSON copy of every document of the account. */

@@ -5,6 +5,7 @@ import type { Project } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import { Icon, isAndroid, isIOS, systemColors, Text } from '../../ui';
 import { formatProjectDate, projectSubtitle, STATUS_LABELS } from './model';
+import { PENDING_TASK_LABEL } from './offlineTasks';
 import { ProgressBar, ProjectStatusBadge } from './ProjectStatusBadge';
 
 /**
@@ -15,8 +16,12 @@ import { ProgressBar, ProjectStatusBadge } from './ProjectStatusBadge';
 export const ProjectListRow = memo(function ProjectListRow({
   project,
   onOpen,
+  pending,
+  notice,
 }: {
   project: Project;
+  pending: boolean;
+  notice?: string;
   onOpen: (id: string) => void;
 }) {
   const client = project.clientName || 'Cliente sin nombre';
@@ -26,7 +31,7 @@ export const ProjectListRow = memo(function ProjectListRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${client}, ${subtitle}, ${STATUS_LABELS[project.status]}, ${project.percent} %, ${project.completedConcepts} de ${project.totalConcepts} partidas, total actualizado ${total}`}
+      accessibilityLabel={`${client}, ${subtitle}, ${STATUS_LABELS[project.status]}, ${project.percent} %, ${project.completedConcepts} de ${project.totalConcepts} partidas, total actualizado ${total}${pending ? `, ${PENDING_TASK_LABEL}` : ''}${notice ? `, ${notice}` : ''}`}
       onPress={() => onOpen(project.id)}
       android_ripple={{ color: systemColors.ripple }}
       style={({ pressed }) => [styles.row, pressed && isIOS && styles.pressed]}
@@ -56,6 +61,16 @@ export const ProjectListRow = memo(function ProjectListRow({
           {`${project.completedConcepts} de ${project.totalConcepts} partidas · Aceptado el ${accepted} · Total actualizado ${total}`}
         </Text>
       </View>
+      {pending ? (
+        <Text variant="caption" tone="muted">
+          {PENDING_TASK_LABEL}
+        </Text>
+      ) : null}
+      {notice ? (
+        <Text variant="caption" tone="danger">
+          {notice}
+        </Text>
+      ) : null}
     </Pressable>
   );
 });

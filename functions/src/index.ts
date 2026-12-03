@@ -24,8 +24,8 @@ import {
 } from './quoteEstimator.js';
 import { publishPrivacyNotice as publishPrivacyNoticeHandler } from './privacyNotice.js';
 import { guardPublicEstimatorCall, guardPublicLeadCall } from './abuse/publicGuards.js';
-import { deleteAccountData, exportAccountData } from './account/account.js';
-import { requireRecentLogin, requireUid, requireVerifiedEmail } from './core/auth.js';
+import { deleteAccountForRequest, exportAccountData } from './account/account.js';
+import { requireUid, requireVerifiedEmail } from './core/auth.js';
 import {
   accountCallableOptions,
   authCallableOptions,
@@ -33,6 +33,13 @@ import {
   scheduleOptions,
 } from './core/config.js';
 import { observe } from './core/observability.js';
+import { paymentError, requireDemoPayments } from './project/paymentContracts.js';
+import {
+  getProjectPayments as getProjectPaymentsHandler,
+  recordProjectPayment as recordProjectPaymentHandler,
+  voidProjectPayment as voidProjectPaymentHandler,
+  type PaymentActor,
+} from './project/payments.js';
 import { applyDataRetention } from './retention/retention.js';
 
 const estimatorLogin = 'Inicia sesión para gestionar el enlace.';
@@ -124,9 +131,36 @@ export const revokePushDevice = onCall(authCallableOptions, (request) =>
   })),
 );
 
+function paymentCallable(
+  name: string,
+  handler: (actor: PaymentActor, data: unknown) => Promise<unknown>,
+) {
+  return onCall(authCallableOptions, (request) =>
+    observe(name, () => {
+      requireDemoPayments();
+      const uid = requireUid(request);
+      const rawToken = request.auth?.rawToken;
+      if (typeof rawToken !== 'string' || rawToken.trim() === '')
+        throw paymentError(
+          'unauthenticated',
+          'payment_auth_required',
+          'Inicia sesión para continuar.',
+        );
+      return handler({ uid, rawToken }, request.data);
+    }),
+  );
+}
+
+export const getProjectPayments = paymentCallable('getProjectPayments', getProjectPaymentsHandler);
+export const recordProjectPayment = paymentCallable(
+  'recordProjectPayment',
+  recordProjectPaymentHandler,
+);
+export const voidProjectPayment = paymentCallable('voidProjectPayment', voidProjectPaymentHandler);
+
 // RGPD: right of erasure and right of access.
 export const deleteAccount = onCall(accountCallableOptions, (request) =>
-  observe('deleteAccount', () => deleteAccountData(requireRecentLogin(request))),
+  observe('deleteAccount', () => deleteAccountForRequest(request)),
 );
 
 export const exportAccount = onCall(accountCallableOptions, (request) =>

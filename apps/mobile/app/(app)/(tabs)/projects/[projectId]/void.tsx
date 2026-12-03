@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { formatEuros } from '@bg/domain';
+import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
+import { CanonicalProjectSheet } from '../../../../../src/features/projects/CanonicalProjectSheet';
 import { useProjectMutation } from '../../../../../src/features/projects/mutations';
 import { useProjectStore } from '../../../../../src/state/stores';
 import { Button, Card, Notice, Text, TextField } from '../../../../../src/ui';
@@ -17,23 +19,47 @@ export default function VoidSupplementSheet() {
     projectId: string;
     supplementId: string;
   }>();
-  const supplement = useProjectStore((state) =>
-    state.activeProject?.id === projectId
-      ? state.activeProject.supplements.find((item) => item.id === supplementId)
-      : undefined,
+  return (
+    <CanonicalProjectSheet projectId={projectId}>
+      {(project) => (
+        <VoidSupplementForm
+          key={`${project.id}:${supplementId}`}
+          project={project}
+          supplementId={supplementId}
+        />
+      )}
+    </CanonicalProjectSheet>
   );
-  const [reason, setReason] = useState('');
-  const { busy, error, run } = useProjectMutation();
+}
 
-  const confirm = () =>
+function VoidSupplementForm({
+  project,
+  supplementId,
+}: {
+  project: ProjectDetail;
+  supplementId: string;
+}) {
+  const router = useRouter();
+  const projectId = project.id;
+  const supplement = project.supplements.find((item) => item.id === supplementId);
+  const [reason, setReason] = useState('');
+  const { busy, error, run } = useProjectMutation(projectId);
+
+  const confirm = () => {
+    if (!supplement || !reason.trim()) return;
     void run(
       'supplement:void',
       async () => {
         await useProjectStore.getState().voidSupplement(projectId, supplementId, reason);
         router.back();
       },
-      { feedback: 'success', fallback: 'No se ha podido anular la ampliación.' },
+      {
+        feedback: 'success',
+        progressProjectId: projectId,
+        fallback: 'No se ha podido anular la ampliación.',
+      },
     );
+  };
 
   return (
     <KeyboardAwareScrollView

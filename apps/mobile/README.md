@@ -14,6 +14,10 @@ App iOS/Android de la [spec BG-014](../../docs/specs/BG-014-app-nativa.md): Expo
 
 La app falla al arrancar si `development` no apunta a un proyecto `demo-*` o si las otras variantes sí lo hacen.
 
+`APP_VARIANT=production` solo se compila en **Release** (iOS y Android), con JavaScript embebido en vez de un servidor Metro y con OTA desactivadas. Para depurar, regenera el proyecto nativo con `APP_VARIANT=development pnpm exec expo prebuild --clean` y usa el dev client normal.
+
+Si una carga inicial impide abrir el espacio de trabajo, la app muestra un mensaje seguro sin reproducir el texto del error. `development` añade una línea de diagnóstico con `store/operación` y el código normalizado de Firestore. La carga de presupuestos añade la etapa, por ejemplo `list/permission-denied`, `root.shape/invalid`, `chunk/inconsistent`, `content/invalid` o `sort/invalid`. `sdk-unknown` indica un código desconocido y `no-code`, la ausencia de código. Para una build de QA de otra variante, define `EXPO_PUBLIC_STARTUP_DIAGNOSTICS=1` al generar el bundle. La línea no incluye datos de cuenta, rutas ni mensajes del SDK, y no se envía a ningún servicio. No actives el flag en builds de distribución.
+
 ## Arrancar en local con emuladores
 
 Requisitos: Node 24, pnpm 10, Xcode (iOS) o Android SDK + JDK 21 (Android), CocoaPods y Java para los emuladores de Firebase.
@@ -35,6 +39,20 @@ El simulador de iOS llega a los emuladores por `localhost` y el emulador de Andr
 En el simulador de iOS, el dev client tiene que estar firmado ad hoc (lo hace `pnpm ios` o `xcodebuild` con `CODE_SIGN_IDENTITY=-`): con `CODE_SIGNING_ALLOWED=NO` el binario no lleva entitlements y Firebase Auth falla con `auth/keychain-error`.
 
 Las cuentas de prueba se crean desde la propia app (registro) contra el emulador de Auth. El enlace de verificación no se envía: el emulador lo deja en `http://localhost:9399/emulator/v1/projects/demo-budgenerator/oobCodes`, y abrirlo marca el email como verificado («Ya lo he verificado» en la app). En `development`, Metro avisa (`[runtime]`) si falta alguna API web que usan `@bg/domain` y jsPDF en Hermes. Los spikes de fase 0 se retiraron en la fase 1; su código está en el commit `ae6a037` y el resultado en el [informe](../../docs/specs/plans/2026-11-14-bg-014-spikes.md).
+
+## Catálogo base por oficio (BG-015)
+
+`BG_STARTER_MODE` es `off` por defecto: Metro excluye la ruta `/setup` y no resuelve el asistente ni su catálogo demo. El modo `demo` solo admite configuración local explícita: `APP_VARIANT=development`, `BG_STARTER_EMBEDDED=1` y `BG_STARTER_PROJECT_ID` exactamente igual al proyecto `demo-*` de RNFirebase. No se admite EAS, preview, producción, un bundle de depuración o servido por Metro, ni actualizaciones OTA. En runtime se comprueba que el JS sea el del binario local y que coincidan los tres puertos autorizados. Los únicos hosts demo son `127.0.0.1` en iOS y `10.0.2.2` en Android. Android solo habilita HTTP hacia ese host virtual en demo, sin verificación de App Links externos; se conserva Material 3.
+
+Dentro de demo, omitir `BG_STARTER_DEMO_EDITION` carga v1. `BG_STARTER_DEMO_EDITION=v2` carga la misma candidata sintética que web (16 oficios, 427 partidas y 23 capítulos), sin empaquetar la otra edición. Los importes de ambas ediciones son de prueba, no aptos para presupuestar. No se expone una edición oficial. Un enlace directo no concede acceso automático; el alta automática exige fecha de Auth válida y perfil y catálogo confirmados por servidor de esa sesión. No se siembra catálogo si el estado no está resuelto. El borrador de oficios se guarda por UID, separado de los borradores de presupuesto.
+
+Si se pierde la conexión durante el alta, **Salir por ahora** conserva el borrador sin omitir ni importar y no vuelve a abrir el asistente automáticamente en esa sesión. Se puede retomar desde Catálogo o Ayuda. Un enlace directo a Catálogo distingue una ausencia confirmada de un fallo de lectura o de una caída de red. Permite salir o reintentar y vuelve a leer al reconectar, sin sembrar ni sobrescribir datos.
+
+En demo, registro y los enlaces legales muestran un aviso local en vez de abrir las páginas públicas. El consentimiento de uso de datos ficticios no guarda una aceptación legal de producción. En `off` no cambia ese flujo. Esta guarda de interfaz **no es un firewall**.
+
+Las tres ilustraciones del piloto proceden de los [SVG de BudGenerator](../../src/shared/assets/trades/) del repositorio privado. No contienen recursos externos ni una licencia autónoma: mantener esa atribución y confirmar permiso antes de distribuirlas; los demás oficios se muestran sin imagen. Desde la raíz, `node scripts/build-trade-images.mjs` genera nueve PNG (1×/2×/3× para cada SVG). Metro verifica su existencia y contenido en demo con `node scripts/build-trade-images.mjs --check`; los PNG son locales e ignorados. No se usan en `off`.
+
+El binding tiene cobertura Jest iOS/Android, pero queda pendiente validarlo en un binario nativo local e inspeccionar el egreso real (arranque, SDK, registro, enlaces y reconexión) con tráfico limitado a los emuladores dedicados. No activar el piloto antes de esa inspección, de confirmar el permiso de las ilustraciones y de ejecutar Rules y E2E web `off`/`demo` en puertos separados. Las instrucciones del [preview web v2](../../docs/specs/plans/bg-015-demo-v2-preview.md) describen su perfil de puertos; no reutilizarlo si está activo.
 
 ## Compilar e instalar Android de producción
 
@@ -82,9 +100,24 @@ Reglas:
 
 Lista (`FlashList` con búsqueda nativa en la cabecera, deslizar para borrar y tirar para recargar), detalle y editor sobre el documento BC3 canónico (`src/features/budgets`, rutas `app/(app)/(tabs)/budgets`). Partida, capítulo y «Crear paso a paso» se abren como hojas nativas. Todos los importes salen de `budgetTotals` y sus funciones de `@bg/domain` (`src/features/budgets/model.ts`); `tests/budgetParity.test.ts` comprueba que coinciden con el editor web, el visor público y la lista. Sin conexión, editar un presupuesto guardado se bloquea con el aviso de BG-012; el borrador es local hasta «Guardar». El PDF se genera con `buildBudgetDocument` y se comparte con la hoja del sistema; el enlace público exige el email verificado y apunta al visor web (`/shared/:token`).
 
+El [journal de producto para altas ordinarias](../../docs/specs/plans/bg-018-journal-product.md) sigue OFF. La protección futura empieza en el primer «Nuevo» admitido por esa versión; no recupera borradores históricos ni cubre reinstalación o pérdida total. Cerrar sesión (D3) borra el borrador y puede bloquear un alta incierta; no equivale a relanzar la app con la base intacta.
+
+### Piloto de importación BC3 (BG‑018)
+
+Apagado por defecto. Solo aparece con `EXPO_PUBLIC_BG018_BC3_DEMO=true` en desarrollo con el SDK conectado a emuladores locales `demo-*`. Usa el selector nativo y procesa el archivo en el dispositivo.
+
+- **Presupuestos:** «Abrir como borrador» revisa también la copia de este dispositivo si todavía no se ha abierto. Exige permiso explícito para reemplazarla; no toca borradores de solicitudes ni presupuestos guardados. Se puede abrir sin conexión; solo «Guardar» usa el alta normal y su cuota.
+- **Plantillas:** «Revisar nombre y crear» muestra el nombre y el resumen antes del alta. Crear requiere conexión. Repetir el mismo documento normalizado busca el mismo ID y recupera lo ya guardado; no duplica el alta ni usa el borrador o la cuota de presupuestos.
+
+Los tests de host no acreditan el selector, Firestore ni la navegación en un dispositivo real.
+
 ## Proyectos
 
 Lista (`FlashList` con búsqueda nativa, filtro por estado y tirar para recargar) y detalle (`src/features/projects`, rutas `app/(app)/(tabs)/projects`): avance con `workItemProgress` de `@bg/domain`, marcar y desmarcar partidas (fila tipo casilla con háptica de `expo-haptics` tras la transacción), completar capítulo, fecha estimada de fin y fechas de finalización con el selector de fecha nativo, ampliaciones y su anulación, y la evolución (`[projectId]/history`) como hojas nativas. Los importes de la ampliación se previsualizan con `buildProjectSupplement`, la misma función de la transacción. «Convertir en proyecto» está en el detalle de un presupuesto aceptado. «Editar nombre y cliente» (`[projectId]/edit`, también cambia el presupuesto de origen) y «Equipo asignado» (personas y cuadrillas del store de workforce de `@bg/app-core`, hoja `[projectId]/assign` con las reglas de solape de `@bg/domain/project/assignments` y la transacción `addAssignment`, que comprueba `assignmentState.revision`) siguen al detalle de la web. Todas las mutaciones se bloquean sin conexión con el aviso de BG-012 (D4: marcar sin red es fase 3). Las asignaciones diarias (`dailyAssignments`) están en la planificación semanal de la tab Equipo, no en el detalle.
+
+Un proyecto cuyo presupuesto de origen enlazado se reconoce como pre-BC3 permanece en la lista y abre «Proyecto anterior · solo resumen». La vista muestra los datos ya guardados del proyecto, no lee sus partidas antiguas ni permite cambios. Tras verificar origen y vínculo guarda una copia de solo lectura por cuenta y proyecto, separada del detalle canónico, que se puede reabrir sin red. Una denegación explícita descarta esa copia y una revalidación canónica elimina la marca histórica. Incluso por acceso directo, las hojas de edición, asignación, ampliación, anulación y planificación diaria requieren el detalle canónico del proyecto para habilitar acciones. En `development` o en una build de QA con `EXPO_PUBLIC_STARTUP_DIAGNOSTICS=1`, se muestra una línea segura `project.detail · etapa/código`, por ejemplo `source.root/pre-bc3` o `source.chunk/inconsistent`, sin IDs, datos de cuenta ni mensajes originales.
+
+El [registro manual de cobros ya recibidos (BG-019)](../../docs/specs/BG-019-pagos.md) mantiene la entrada nativa apagada por defecto. La conexión de producto usa la app normal `APP_VARIANT=production` (`com.budgenerator.app`) con JavaScript embebido y Firebase `budgenerator`, pero no incluye una pareja QA aprobada. No se configura con flags de desarrollo ni cambia NetInfo en producción; el historial no se consulta hasta abrir Cobros. Las pruebas locales del registro simple usan el proyecto sintético dedicado descrito en la spec, no el antiguo guion de Pagos.
 
 ## Solicitudes
 

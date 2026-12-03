@@ -1,16 +1,18 @@
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { formatEuros } from '@bg/domain';
 import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
-import { Button, Card, Text } from '../../ui';
-import { DateField } from './DateField';
+import { Button, Card, DateField, Text } from '../../ui';
 import { activeSupplementsTotal, formatProjectDate } from './model';
+import { PENDING_TASK_LABEL } from './offlineTasks';
 import { ProgressBar, ProjectStatusBadge } from './ProjectStatusBadge';
 
 export interface ProjectSummaryCardProps {
   project: ProjectDetail;
   busy: string | null;
+  pending: boolean;
+  online: boolean;
   onEstimatedEndDate: (dateKey: string) => void;
 }
 
@@ -19,7 +21,14 @@ export interface ProjectSummaryCardProps {
  * project dates (accepted and created are fixed; the estimated end date is editable with the native
  * picker) and the accepted, supplements and updated totals stored by the shared repository.
  */
-export function ProjectSummaryCard({ project, busy, onEstimatedEndDate }: ProjectSummaryCardProps) {
+export function ProjectSummaryCard({
+  project,
+  busy,
+  pending,
+  online,
+  onEstimatedEndDate,
+}: ProjectSummaryCardProps) {
+  const router = useRouter();
   const supplementsTotal = activeSupplementsTotal(project);
   return (
     <Card style={styles.card} testID="project-summary">
@@ -36,6 +45,11 @@ export function ProjectSummaryCard({ project, busy, onEstimatedEndDate }: Projec
           {`${project.percent}%`}
         </Text>
       </View>
+      {pending ? (
+        <Text variant="caption" tone="muted" accessibilityLiveRegion="polite">
+          {PENDING_TASK_LABEL}
+        </Text>
+      ) : null}
       <ProgressBar percent={project.percent} label={`Avance del proyecto: ${project.percent}%`} />
       <View style={styles.row}>
         <ProjectStatusBadge status={project.status} />
@@ -79,6 +93,7 @@ export function ProjectSummaryCard({ project, busy, onEstimatedEndDate }: Projec
           label="Fecha estimada de fin del proyecto"
           disabled={!!busy}
           loading={busy === 'date:estimated-end'}
+          dialogScope={online ? 'online' : 'offline'}
           onChange={onEstimatedEndDate}
           testID="project-estimated-end"
         />

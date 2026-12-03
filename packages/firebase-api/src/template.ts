@@ -10,6 +10,7 @@ import {
   createInTransaction,
   deleteStoredDocument,
   newRootFields,
+  readContentInTransaction,
   readStoredDocument,
   saveStoredDocument,
   type StoredRoot,
@@ -67,16 +68,23 @@ export function createTemplateRepository({
     uid: string,
     id: string,
     document: ConstructionDocument,
+    assertCurrent: () => void = () => {},
   ): Promise<TemplateRecord> {
     if (document.kind !== 'template') throw new Error('El documento no es una plantilla.');
+    assertCurrent();
     const ref = doc(templatesCol(uid), id);
     const now = new Date().toISOString();
     return runGuarded(guardMutation, () =>
       runTransaction(database, async (transaction) => {
+        assertCurrent();
         const existing = await transaction.get(ref);
+        assertCurrent();
         if (existing.exists()) {
           const root = existing.data() as StoredRoot;
-          return toRecord(root, document);
+          if (root.id !== id || root.kind !== 'template')
+            throw new Error('No se pudo comprobar la plantilla guardada.');
+          const saved = await readContentInTransaction(sdk, transaction, ref, root, assertCurrent);
+          return toRecord(root, saved);
         }
         createInTransaction(sdk, transaction, ref, document, newRootFields(id, document, now));
         return { id, revision: 1, createdAt: now, updatedAt: now, document };

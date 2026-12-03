@@ -680,6 +680,9 @@
   flex: 1;
   min-width: 160px;
 }
+body:has(.setup-offline-notice) .pwa-notice[data-offline='true'] {
+  display: none;
+}
 .pwa-notice button {
   display: flex;
   align-items: center;

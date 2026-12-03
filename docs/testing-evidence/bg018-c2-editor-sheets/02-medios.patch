@@ -1,0 +1,387 @@
+diff --git a/apps/mobile/src/features/bc3-import/Bc3Import.tsx b/apps/mobile/src/features/bc3-import/Bc3Import.tsx
+--- a/apps/mobile/src/features/bc3-import/Bc3Import.tsx
++++ b/apps/mobile/src/features/bc3-import/Bc3Import.tsx
+@@ -129,9 +129,7 @@
+     state.kind === 'review' &&
+     state.preview.document &&
+     !state.preview.errors.length &&
+-    (target === 'catalog'
+-      ? hasSelectedBc3Items(state.preview, state.selected)
+-      : state.selected.size > 0);
++    hasSelectedBc3Items(state.preview, state.selected);
+ 
+   const confirm = async () => {
+     if (!canConfirm || state.kind !== 'review') return;
+@@ -309,7 +307,7 @@
+           {errors.length > 12 ? <Text>{`Y ${errors.length - 12} errores más.`}</Text> : null}
+         </Notice>
+       ) : !document || !groups.some(({ items }) => items > 0) ? (
+-        <Notice tone="warning" title="No hay partidas que importar">
++        <Notice accessible tone="danger" title="No hay partidas que importar">
+           Elige otro archivo BC3.
+         </Notice>
+       ) : null}
+diff --git a/apps/mobile/src/features/budgets/BudgetEditor.tsx b/apps/mobile/src/features/budgets/BudgetEditor.tsx
+--- a/apps/mobile/src/features/budgets/BudgetEditor.tsx
++++ b/apps/mobile/src/features/budgets/BudgetEditor.tsx
+@@ -189,7 +189,10 @@
+   /** Notices above the client data (draft banner, conflict, accepted, converted). */
+   notices?: ReactNode;
+   /** Standalone binding without the ordinary store's sheets or actions. */
+-  standalone?: { updateInfo?: (patch: Partial<BudgetInfo>) => void };
++  standalone?: {
++    updateInfo?: (patch: Partial<BudgetInfo>) => void;
++    pendingInfo?: Partial<BudgetInfo>;
++  };
+ }
+ 
+ /**
+@@ -235,7 +238,7 @@
+         />
+       ) : null}
+       <BudgetInfoFields
+-        info={budget.info}
++        info={standalone?.pendingInfo ? { ...budget.info, ...standalone.pendingInfo } : budget.info}
+         isDraft={isDraft}
+         readOnly={standalone ? !standalone.updateInfo : readOnly}
+         onEdit={standalone?.updateInfo}
+diff --git a/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx b/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
+--- a/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
++++ b/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
+@@ -9,6 +9,7 @@
+ } from '@bg/app-core/stores/protectedBudgetDraft';
+ import { hasBc3Items } from '@bg/domain/bc3/importPreview';
+ import type { BudgetRecord } from '@bg/domain/budget/record';
++import { t } from '@bg/domain/i18n';
+ import { UserFacingError } from '@bg/domain/lib/errors';
+ import type { BudgetInfo } from '@bg/domain/types';
+ import { createProtectedBudgetCreationRepository } from '@bg/firebase-api/protectedBudgetCreation';
+@@ -18,7 +19,7 @@
+ } from '../../platform/protectedBudgetBinding';
+ import { captureDeviceWipeGuard } from '../../session/deviceSession';
+ import { repositories, useSessionStore, useUserStore } from '../../state/stores';
+-import { Button, LoadingScreen, Notice, Screen } from '../../ui';
++import { Button, LoadingScreen, Notice, Screen, Text } from '../../ui';
+ import { Bc3Import } from '../bc3-import/Bc3Import';
+ import { BudgetEditor } from './BudgetEditor';
+ 
+@@ -149,13 +150,14 @@
+   const [record, setRecord] = useState<BudgetRecord>();
+   const [opened, setOpened] = useState<BudgetRecord>();
+   const [busy, setBusy] = useState(false);
+-  const [editError, setEditError] = useState(false);
++  const [rejectedInfo, setRejectedInfo] = useState<Partial<BudgetInfo>>();
+   const [openError, setOpenError] = useState(false);
+   const [importNext, setImportNext] = useState(false);
+   const [checkedDeletion, setCheckedDeletion] = useState(false);
+   const [previewEpoch, setPreviewEpoch] = useState(0);
+   const currentReport = useRef<Report | undefined>(undefined);
+   const currentRecord = useRef<BudgetRecord | undefined>(undefined);
++  const currentRejectedInfo = useRef<Partial<BudgetInfo> | undefined>(undefined);
+   const inFlight = useRef(false);
+   const write = useProtectedBudgetWriteAccess(binding);
+ 
+@@ -168,7 +170,6 @@
+         result.kind === 'ready' ? (JSON.parse(result.snapshot) as BudgetRecord) : undefined;
+       currentRecord.current = next;
+       setRecord(next);
+-      setEditError(false);
+       setOpenError(false);
+       setImportNext(false);
+       setCheckedDeletion(result.kind === 'deleted' && canPrepareAfterDeletion);
+@@ -198,29 +199,59 @@
+     }
+   };
+ 
++  const changeRejectedInfo = (info?: Partial<BudgetInfo>) => {
++    currentRejectedInfo.current = info;
++    setRejectedInfo(info);
++  };
++
+   const edit = (patch: Partial<BudgetInfo>) => {
+     const previous = currentRecord.current;
+     if (!previous || !isCurrent() || currentReport.current !== report) return;
++    const info = { ...currentRejectedInfo.current, ...patch };
+     const next = {
+       ...previous,
+-      document: { ...previous.document, business: { ...previous.document.business, ...patch } },
++      document: { ...previous.document, business: { ...previous.document.business, ...info } },
+     };
+     const persisted = draft.edit(JSON.stringify(next));
+     if (!isCurrent()) return;
+-    setEditError(!persisted);
++    changeRejectedInfo(persisted ? undefined : info);
+     if (!persisted) return;
+     currentRecord.current = next;
+     setRecord(next);
+   };
+ 
+   const ready: Ready | undefined = report?.kind === 'ready' && record ? report : undefined;
++  const hasItems = record && hasBc3Items(record.document);
+   const consult = (
+     <Button
+       label="Consultar estado"
+       variant="secondary"
+       loading={busy}
+-      onPress={() => void run(draft.load)}
++      disabled={!!rejectedInfo}
++      onPress={() => {
++        if (!currentRejectedInfo.current) void run(draft.load);
++      }}
+     />
++  );
++  const rejectedNotice = rejectedInfo && (
++    <>
++      <Notice accessible tone="danger" title="Cambios sin guardar en este dispositivo">
++        <Text>
++          No se ha podido guardar:{' '}
++          {Object.keys(rejectedInfo)
++            .map((field) => t(`header.${field}`))
++            .join(', ')}
++          . Corrige los valores o descártalos antes de guardar el presupuesto.
++        </Text>
++      </Notice>
++      <Button
++        label="Descartar cambios rechazados"
++        variant="secondary"
++        onPress={() => {
++          if (isCurrent() && currentReport.current === report) changeRejectedInfo();
++        }}
++      />
++    </>
+   );
+ 
+   if (opened)
+@@ -249,7 +280,7 @@
+         budgetId={ready.id}
+         record={record}
+         isDraft
+-        standalone={{ updateInfo: write ? edit : undefined }}
++        standalone={{ updateInfo: write ? edit : undefined, pendingInfo: rejectedInfo }}
+         notices={
+           <>
+             <Notice tone="warning" title="Borrador protegido BC3">
+@@ -261,10 +292,9 @@
+                 Si reintentas, se enviará la copia del intento anterior, no los cambios posteriores.
+               </Notice>
+             ) : null}
+-            {editError ? (
+-              <Notice tone="danger">
+-                No se ha guardado este cambio en el borrador de este dispositivo.
+-              </Notice>
++            {rejectedNotice}
++            {!hasItems ? (
++              <Notice accessible tone="danger">El borrador debe tener al menos una partida.</Notice>
+             ) : null}
+             {write ? (
+               <Button
+@@ -272,7 +302,12 @@
+                   ready.hasPendingSave ? 'Reintentar guardado anterior' : 'Guardar presupuesto'
+                 }
+                 loading={busy}
+-                onPress={() => void run(draft.save, false)}
++                disabled={!!rejectedInfo || !hasItems}
++                onPress={() => {
++                  const live = currentRecord.current;
++                  if (currentRejectedInfo.current || !live || !hasBc3Items(live.document)) return;
++                  void run(draft.save, false);
++                }}
+               />
+             ) : (
+               <Notice>Ahora solo puedes consultar el borrador.</Notice>
+@@ -296,16 +331,22 @@
+           </Notice>
+           <Button
+             label="Abrir presupuesto guardado"
+-            disabled={busy}
++            disabled={busy || !!rejectedInfo}
+             onPress={() => {
+-              if (!isCurrent() || inFlight.current || currentReport.current !== report) return;
++              if (
++                !isCurrent() ||
++                inFlight.current ||
++                currentReport.current !== report ||
++                currentRejectedInfo.current
++              )
++                return;
+               setOpenError(!report.open(setOpened));
+             }}
+           />
+           {openError ? (
+             <Notice tone="warning">No se ha podido abrir. Vuelve a consultar su estado.</Notice>
+           ) : null}
+-          {write && !importNext ? (
++          {write && !importNext && !rejectedInfo ? (
+             <Button
+               label="Preparar otro BC3"
+               variant="secondary"
+@@ -316,6 +357,7 @@
+       ) : (
+         <Notice>{describe(report.kind)}</Notice>
+       )}
++      {rejectedNotice}
+       {report.kind === 'new-pending' && binding.transport.names.retryNew ? (
+         <Button
+           label="Comprobar preparación anterior"
+@@ -324,7 +366,7 @@
+           onPress={() => void run(draft.retryNew)}
+         />
+       ) : null}
+-      {canPrepare && write ? (
++      {canPrepare && write && !rejectedInfo ? (
+         <Bc3Import
+           key={`${PROTECTED_BUDGET_DRAFT_KEY}:${previewEpoch}`}
+           uid={uid}
+diff --git a/apps/mobile/src/ui/Notice.tsx b/apps/mobile/src/ui/Notice.tsx
+--- a/apps/mobile/src/ui/Notice.tsx
++++ b/apps/mobile/src/ui/Notice.tsx
+@@ -40,6 +40,8 @@
+   icon?: IconName;
+   /** `plain` is the web's inline `Alert plain`: text only, no box. */
+   plain?: boolean;
++  /** Group a text-only notice so its role is exposed to assistive technology. */
++  accessible?: boolean;
+   children?: ReactNode;
+   testID?: string;
+ }
+@@ -50,6 +52,7 @@
+   title,
+   icon,
+   plain = false,
++  accessible,
+   children,
+   testID,
+ }: NoticeProps) {
+@@ -57,6 +60,7 @@
+   return (
+     <View
+       testID={testID}
++      accessible={accessible}
+       accessibilityRole={tone === 'danger' ? 'alert' : 'summary'}
+       accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
+       style={[
+diff --git a/apps/mobile/tests/protectedBudgetDraft.test.tsx b/apps/mobile/tests/protectedBudgetDraft.test.tsx
+--- a/apps/mobile/tests/protectedBudgetDraft.test.tsx
++++ b/apps/mobile/tests/protectedBudgetDraft.test.tsx
+@@ -1,4 +1,4 @@
+-import type { PropsWithChildren } from 'react';
++import type { ComponentProps, PropsWithChildren } from 'react';
+ import { router } from 'expo-router';
+ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+ import { budgetCreationRecord } from '@bg/app-core/stores/budgetCreationJournal';
+@@ -18,6 +18,18 @@
+ import { emitAuthUser, fakeUser, setMockUser } from './helpers';
+ 
+ const mockPick = jest.fn();
++const mockCaptureSave = jest.fn<void, [() => void]>();
++jest.mock('../src/ui', () => {
++  const ui = jest.requireActual<typeof import('../src/ui')>('../src/ui');
++  return {
++    ...ui,
++    Button(props: ComponentProps<typeof ui.Button>) {
++      if (props.label === 'Guardar presupuesto')
++        mockCaptureSave(() => props.onPress?.(null as never));
++      return require('react').createElement(ui.Button, props);
++    },
++  };
++});
+ jest.mock('expo-file-system', () => ({
+   File: { pickFileAsync: (...args: unknown[]) => mockPick(...args) },
+   FileMode: { ReadOnly: 'r' },
+@@ -27,13 +39,14 @@
+ const rootId = 'bg018_00000000000000000000000000000001';
+ const path = '/budgets/bc3-draft';
+ 
+-function bc3File() {
++function bc3File(empty = false) {
+   const bytes = Uint8Array.from(
+     [
+       '~V|X|FIEBDC-3/2020|Prueba|Obra BC3|ANSI||2|',
+       '~C|R##||Obra BC3|||0|',
+-      '~C|P|ud|Una partida BC3|25||0|',
+-      '~D|R##|P\\1\\1\\|',
++      ...(empty
++        ? ['~C|C#||Capítulo vacío|||0|', '~D|R##|C#\\1\\1\\|']
++        : ['~C|P|ud|Una partida BC3|25||0|', '~D|R##|P\\1\\1\\|']),
+     ].join('\r\n'),
+     (character) => character.charCodeAt(0),
+   );
+@@ -71,6 +84,7 @@
+   let hold: Promise<void> | undefined;
+   let deferWrite: Promise<void> | undefined;
+   let rejectStatus = false;
++  let rejectLocalUpdate = false;
+   let issued = 0;
+   const projectId = 'demo-bg018-protected-creation';
+   const endpoints = { firestore: '127.0.0.1:58427', auth: '127.0.0.1:58423' };
+@@ -203,6 +217,7 @@
+     storage: {
+       read: (scope) => locals.get(keyOf(scope)) ?? { copies: [] },
+       update(scope, change) {
++        if (rejectLocalUpdate) return false;
+         const next = change(this.read(scope));
+         if (!next) return false;
+         locals.set(keyOf(scope), next);
+@@ -228,6 +243,9 @@
+     },
+     rejectStatus: () => {
+       rejectStatus = true;
++    },
++    rejectLocalUpdate(value: boolean) {
++      rejectLocalUpdate = value;
+     },
+     readOn(value: boolean) {
+       access.read = value;
+@@ -469,3 +487,52 @@
+   expect(repositories.budget.createBudget).not.toHaveBeenCalled();
+   expect(h.calls).toEqual(['status']);
+ });
++
++it('un capítulo vacío bloquea la preparación y no llega a resolver newDraft', async () => {
++  const h = host();
++  await open(path, h.binding);
++  mockPick.mockResolvedValueOnce(bc3File(true));
++  await press('Importar BC3');
++  expect(await screen.findByText('No hay partidas que importar')).toBeOnTheScreen();
++  const prepare = screen.getByRole('button', { name: 'Preparar borrador BC3' });
++  expect(prepare).toBeDisabled();
++  expect(screen.getByRole('alert')).toHaveTextContent(/No hay partidas que importar/);
++  await fireEvent.press(prepare);
++  expect(h.resolved).toEqual(['status']);
++  expect(h.locals.has(h.key)).toBe(false);
++});
++
++it.each(['límite', 'CAS'] as const)(
++  'conserva el dato rechazado por %s y no publica la versión anterior',
++  async (reason) => {
++    const h = host();
++    await open(path, h.binding);
++    mockPick.mockResolvedValueOnce(bc3File());
++    await press('Importar BC3');
++    await press('Preparar borrador BC3');
++    await screen.findByText('Una partida BC3');
++    const pressBeforeError = mockCaptureSave.mock.calls.at(-1)?.[0];
++    expect(pressBeforeError).toBeDefined();
++    const before = h.locals.get(h.key);
++    const rejected = reason === 'límite' ? 'Á'.repeat(201) : 'Cambio no confirmado';
++    h.rejectLocalUpdate(reason === 'CAS');
++    await fireEvent.changeText(screen.getByTestId('budget-client-name'), rejected);
++    expect(screen.getByTestId('budget-client-name')).toHaveProp('value', rejected);
++    expect(screen.getByRole('alert')).toHaveTextContent(/cliente/i);
++    expect(screen.getByRole('button', { name: 'Guardar presupuesto' })).toBeDisabled();
++    await act(async () => pressBeforeError?.());
++    expect(h.calls).toEqual(['status', 'newDraft']);
++    expect(h.locals.get(h.key)).toBe(before);
++    h.rejectLocalUpdate(false);
++    if (reason === 'límite') {
++      await fireEvent.changeText(screen.getByTestId('budget-client-name'), 'Nombre corregido');
++      expect(h.locals.get(h.key)?.copies[0]?.snapshot).toContain('Nombre corregido');
++    } else {
++      await press('Descartar cambios rechazados');
++      expect(screen.getByTestId('budget-client-name')).not.toHaveProp('value', rejected);
++      expect(h.locals.get(h.key)).toBe(before);
++    }
++    expect(screen.getByRole('button', { name: 'Guardar presupuesto' })).toBeEnabled();
++    expect(h.calls).toEqual(['status', 'newDraft']);
++  },
++);

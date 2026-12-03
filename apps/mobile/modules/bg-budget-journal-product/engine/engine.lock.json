@@ -1,0 +1,15 @@
+{
+  "version": "58.0.17",
+  "vendor": {
+    "sqlite3.c": "fe290b96a95e0f5f40230251f532400d2c54766c99922b70f49b26c96bb9f4b1",
+    "sqlite3.h": "fe0c05f0785bea26bbd193fa637828247eee5a99fba3ce40f9e3e361a10ae2ab"
+  },
+  "reviewed": {
+    "vendor-vfs.patch": "df0130bc628ab2b59f298f242c22d6be5c780df4583b2f50ddca86034b5eaddc",
+    "journal_host.h": "3f8556376b7c459f515310568ea7694a80446c4305c0c7bd97ffa6e74e4407ec",
+    "proof_host.c": "521b2405be4fa1c69cd65065d594d19ab1b719703a37a6d6955edf5cf0a0afc0",
+    "scope.h": "89c850347137efde9df957942dd657584b389d4c085ab0adf524d6d13b023697",
+    "scoped_unix.inc": "dd9cc9bdcc79acb9bfc3a7b4d1ca3623a46f621c1c520280c533dbce0b026791"
+  },
+  "patchedSqlite": "3e81a5feea3358dbf6eecda45cf0a1b08fc65720146e2b18563cc4ff5b0ee42b"
+}

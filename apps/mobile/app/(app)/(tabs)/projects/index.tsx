@@ -1,21 +1,21 @@
 import { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { router, Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
+import { getMemoryResource } from '@bg/app-core/memoryResourceCache';
+import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import {
   filterProjects,
   STATUS_FILTERS,
   type ProjectStatusFilter,
 } from '../../../../src/features/projects/model';
+import { projectWithPendingTasks } from '../../../../src/features/projects/offlineTasks';
 import { ProjectListRow } from '../../../../src/features/projects/ProjectListRow';
+import { TaskSyncRetryNotice } from '../../../../src/features/projects/TaskSyncRetryNotice';
 import { useSession } from '../../../../src/session';
-import { useNetworkStore, useProjectStore } from '../../../../src/state/stores';
+import { useNetworkStore, useOfflineTasks, useProjectStore } from '../../../../src/state/stores';
 import { Button, Icon, Notice, Text } from '../../../../src/ui';
-
-function openProject(id: string) {
-  router.push({ pathname: '/projects/[projectId]', params: { projectId: id } });
-}
 
 function StatusChips({
   status,
@@ -55,18 +55,41 @@ function StatusChips({
  * offline without data, empty, no results and the offline notice over the saved copy).
  */
 export default function ProjectsScreen() {
+  const router = useRouter();
   const { uid } = useSession();
   const projects = useProjectStore((state) => state.projects);
+  const active = useProjectStore((state) => state.activeProject);
+  const ops = useOfflineTasks((state) => state.ops);
+  const notices = useOfflineTasks((state) => state.notices);
+  const syncError = useOfflineTasks((state) => state.error);
   const loaded = useProjectStore((state) => state.loaded);
   const online = useNetworkStore((state) => state.online);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<ProjectStatusFilter>('');
   const [refreshing, setRefreshing] = useState(false);
-  const entries = useMemo(
-    () => filterProjects(projects, search, status),
-    [projects, search, status],
+  const pendingProjects = useMemo(
+    () => new Set(Object.values(ops).map((op) => op.projectId)),
+    [ops],
   );
+  const listExtraData = useMemo(() => ({ notices, pendingProjects }), [notices, pendingProjects]);
+  const entries = useMemo(() => {
+    const pending = Object.values(ops);
+    const projected = projects.map((project) => {
+      if (!uid || !pendingProjects.has(project.id)) return project;
+      const detail =
+        active?.id === project.id
+          ? active
+          : getMemoryResource<ProjectDetail>(`private:${uid}:project:${project.id}`);
+      return detail ? projectWithPendingTasks(detail, pending).project : project;
+    });
+    return filterProjects(projected, search, status);
+  }, [projects, active, ops, pendingProjects, uid, search, status]);
   const filtered = !!search.trim() || !!status;
+
+  const openProject = useCallback(
+    (id: string) => router.push({ pathname: '/projects/[projectId]', params: { projectId: id } }),
+    [router],
+  );
 
   const refresh = useCallback(async () => {
     if (!uid || !online) return;
@@ -89,10 +112,18 @@ export default function ProjectsScreen() {
           icon="wifi-off"
           testID="projects-offline-notice"
         >
-          Ves la última copia guardada en este dispositivo. Para marcar partidas o guardar cambios,
-          conéctate.
+          Ves la última copia guardada en este dispositivo. Puedes marcar partidas en el detalle.
         </Notice>
       ) : null}
+      {syncError ? <Notice tone="warning">{syncError}</Notice> : null}
+      <TaskSyncRetryNotice />
+      {Object.entries(notices)
+        .filter(([id]) => !entries.some((project) => project.id === id))
+        .map(([id, message]) => (
+          <Notice key={id} tone="warning">
+            {message}
+          </Notice>
+        ))}
       {projects.length ? <StatusChips status={status} onChange={setStatus} /> : null}
     </View>
   );
@@ -168,7 +199,15 @@ export default function ProjectsScreen() {
       <FlashList
         data={entries}
         keyExtractor={(project) => project.id}
-        renderItem={({ item }) => <ProjectListRow project={item} onOpen={openProject} />}
+        extraData={listExtraData}
+        renderItem={({ item }) => (
+          <ProjectListRow
+            project={item}
+            onOpen={openProject}
+            pending={pendingProjects.has(item.id)}
+            notice={notices[item.id]}
+          />
+        )}
         ItemSeparatorComponent={Separator}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}

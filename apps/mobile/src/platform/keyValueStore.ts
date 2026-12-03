@@ -1,6 +1,6 @@
 import { createMMKV, type MMKV } from 'react-native-mmkv';
 import type { KeyValueStore, OfflineEntry } from '@bg/app-core/ports';
-import { existingUserStorage, userStorage } from './userStorage';
+import { existingUserStorage, userStorage, type UserStorage } from './userStorage';
 
 /**
  * Keys of the shared offline cache that belong to an account: `session:{uid}:…` (store
@@ -25,7 +25,7 @@ function shared(): MMKV {
 }
 
 /** Storage that receives a write: the account's (created if needed) or the shared one. */
-function storageFor(key: string): MMKV {
+function storageFor(key: string): UserStorage {
   const uid = accountOfKey(key);
   return uid ? userStorage(uid) : shared();
 }
@@ -34,7 +34,7 @@ function storageFor(key: string): MMKV {
  * Storages a read or a delete can reach: the account's when the key or prefix names one and it
  * still exists (never recreated after `resetSession`), otherwise the shared one.
  */
-function storagesFor(prefix: string): MMKV[] {
+function storagesFor(prefix: string): UserStorage[] {
   const uid = accountOfKey(prefix);
   if (!uid) return [shared()];
   const storage = existingUserStorage(uid);

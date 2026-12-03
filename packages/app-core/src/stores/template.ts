@@ -18,6 +18,7 @@ export interface TemplateState {
     document: ConstructionDocument,
     name: string,
     id?: string,
+    assertActive?: () => void,
   ) => Promise<string>;
   /** Saves an edited template; rejects when another client saved a newer version. */
   updateTemplate: (id: string, document: ConstructionDocument) => Promise<void>;
@@ -40,7 +41,7 @@ export function createTemplateStore({ repository }: { repository: TemplateReposi
         });
     },
 
-    createTemplateFrom: async (source, name, id = generateId()) => {
+    createTemplateFrom: async (source, name, id = generateId(), assertActive) => {
       const uid = sessionUid();
       if (!uid) throw new Error('Inicia sesión para continuar.');
       const { business } = source;
@@ -57,7 +58,15 @@ export function createTemplateStore({ repository }: { repository: TemplateReposi
               }),
             );
       const revision = sessionRevision();
-      const record = await repository.createTemplate(uid, id, document);
+      const assertCurrent = () => {
+        if (!isSessionCurrent(uid, revision))
+          throw new Error('La sesión de la plantilla ya no está activa.');
+        assertActive?.();
+      };
+      const record = assertActive
+        ? await repository.createTemplate(uid, id, document, assertCurrent)
+        : await repository.createTemplate(uid, id, document);
+      if (assertActive) assertCurrent();
       if (isSessionCurrent(uid, revision))
         set({ templates: [...get().templates.filter((t) => t.id !== record.id), record] });
       return record.id;

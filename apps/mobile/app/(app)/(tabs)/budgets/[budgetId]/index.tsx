@@ -1,17 +1,32 @@
 import { useEffect, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
-import { router, Stack, useLocalSearchParams, useNavigation, usePreventRemove } from 'expo-router';
+import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { flushWrites } from '@bg/app-core/sync';
+import { isSessionCurrent, sessionRevision } from '@bg/app-core/session';
+import { ConfirmedDraftStorageError } from '@bg/app-core/stores/budget';
+import { budgetJournalQa } from '@mobile/budget-journal-qa';
 import { t } from '@bg/domain/i18n';
 import { toUserMessage } from '@bg/domain/lib/errors';
 import { colors, spacing } from '@bg/ui-tokens';
 import { BudgetEditor } from '../../../../../src/features/budgets/BudgetEditor';
 import { BudgetLimitReached } from '../../../../../src/features/budgets/BudgetLimitReached';
-import { DRAFT_ID, useEditorRecord } from '../../../../../src/features/budgets/editing';
+import { LegacyBudgetConsultation } from '../../../../../src/features/budgets/LegacyBudgetConsultation';
+import {
+  DRAFT_ID,
+  useBudgetConfirmation,
+  useEditorRecord,
+} from '../../../../../src/features/budgets/editing';
 import { draftHasContent } from '../../../../../src/features/budgets/model';
 import { useSaveStatus } from '../../../../../src/features/budgets/offline';
 import { useSession } from '../../../../../src/session';
-import { useBudgetStore, useNetworkStore, useUserStore } from '../../../../../src/state/stores';
+import { isBudgetConsultationDemo } from '../../../../../src/platform/legacyBudgetDemo';
+import { JOURNAL_QA_CONSENT } from '../../../../../src/platform/budgetJournalQa';
+import {
+  useBudgetStore,
+  useNetworkStore,
+  useSessionStore,
+  useUserStore,
+} from '../../../../../src/state/stores';
 import { Button, Icon, LoadingScreen, Notice, Screen, Text } from '../../../../../src/ui';
 
 function SaveStatusLabel({ budgetId }: { budgetId: string }) {
@@ -107,70 +122,252 @@ function ConflictNotice({ budgetId }: { budgetId: string }) {
  */
 export default function BudgetScreen() {
   const { budgetId = DRAFT_ID } = useLocalSearchParams<{ budgetId: string }>();
+  const { uid } = useSession();
+  const ready = useSessionStore((state) => state.status === 'ready');
+  const record = useEditorRecord(budgetId);
+  const key = `${uid}:${sessionRevision()}:${budgetId}`;
+  if (isBudgetConsultationDemo() && budgetId !== DRAFT_ID && (!ready || !record))
+    return uid ? <LegacyBudgetConsultation key={key} uid={uid} id={budgetId} /> : null;
+  return <BudgetEditorScreen key={key} budgetId={budgetId} />;
+}
+
+function BudgetEditorScreen({ budgetId }: { budgetId: string }) {
+  const router = useRouter();
+  const captureConfirmation = useBudgetConfirmation(budgetId);
   const isDraft = budgetId === DRAFT_ID;
-  const navigation = useNavigation();
   const record = useEditorRecord(budgetId);
   const loaded = useBudgetStore((state) => state.loaded);
   const savingDraft = useBudgetStore((state) => state.savingDraft);
+  const pendingOrdinary = useBudgetStore(
+    (state) => state.ordinaryAttemptPending && state.draftKey === 'budget',
+  );
   const online = useNetworkStore((state) => state.online);
   const userData = useUserStore((state) => state.userData);
   const canCreate = useUserStore((state) => state.canCreateBudget)();
-  const hasContent = useBudgetStore((state) => isDraft && draftHasContent(state.draft));
+  const hasContent = useBudgetStore(
+    (state) => isDraft && (state.draftDirty || draftHasContent(state.draft)),
+  );
   const [saveError, setSaveError] = useState('');
-  const [savedId, setSavedId] = useState<string | null>(null);
+  const [resolutionNotice, setResolutionNotice] = useState('');
+  const [draftOpenError, setDraftOpenError] = useState('');
+  const [openingDraft, setOpeningDraft] = useState(!!budgetJournalQa);
+  const [draftOpenRevision, reopenDraft] = useState(0);
+  const [storageNotice, setStorageNotice] = useState<{
+    message: string;
+    open: () => void;
+    draft: typeof record;
+  } | null>(null);
+  const [saved, setSaved] = useState<{ id: string; isCurrent(): boolean } | null>(null);
   const { uid } = useSession();
   const saveStatus = useSaveStatus(uid, budgetId);
 
   useEffect(() => {
+    const revision = sessionRevision();
+    if (!uid || !isSessionCurrent(uid, revision)) return;
     const store = useBudgetStore.getState();
     if (isDraft) {
-      if (store.draft === null && useUserStore.getState().canCreateBudget()) store.startDraft();
-      return;
+      if (!budgetJournalQa) {
+        setDraftOpenError('');
+        try {
+          if (store.draft === null) store.startDraft(!useUserStore.getState().canCreateBudget());
+        } catch (error) {
+          setDraftOpenError(toUserMessage(error, 'No se ha podido abrir el borrador local.'));
+        }
+        return;
+      }
+      let active = true;
+      setDraftOpenError('');
+      setOpeningDraft(true);
+      Promise.resolve(
+        store.draft === null
+          ? store.startDraft(!useUserStore.getState().canCreateBudget(), () => active)
+          : undefined,
+      ).then(
+        () => {
+          if (active && isSessionCurrent(uid, revision)) setOpeningDraft(false);
+        },
+        (error: unknown) => {
+          if (!active || !isSessionCurrent(uid, revision)) return;
+          setDraftOpenError(toUserMessage(error, 'No se ha podido abrir el borrador local.'));
+          setOpeningDraft(false);
+        },
+      );
+      return () => {
+        active = false;
+      };
     }
     store.setActiveBudget(budgetId);
-    return () => useBudgetStore.getState().setActiveBudget(null);
-  }, [budgetId, isDraft]);
+    return () => {
+      const current = useBudgetStore.getState();
+      if (isSessionCurrent(uid, revision) && current.activeBudgetId === budgetId)
+        current.setActiveBudget(null);
+    };
+  }, [budgetId, isDraft, uid, draftOpenRevision]);
 
   // Leaving an empty draft drops it, so the store edits the saved budget opened next.
-  useEffect(
-    () => () => {
-      if (!isDraft) return;
-      const { draft, discardDraft } = useBudgetStore.getState();
-      if (draft && !draftHasContent(draft)) discardDraft();
-    },
-    [isDraft],
-  );
+  useEffect(() => {
+    const revision = sessionRevision();
+    return () => {
+      if (!isDraft || !uid || !isSessionCurrent(uid, revision)) return;
+      const { draft, draftDirty, discardDraft } = useBudgetStore.getState();
+      if (draft && !draftDirty && !draftHasContent(draft)) discardDraft();
+    };
+  }, [isDraft, uid]);
 
   useEffect(() => {
-    if (savedId) router.replace({ pathname: '/budgets/[budgetId]', params: { budgetId: savedId } });
-  }, [savedId]);
+    if (saved?.isCurrent())
+      router.replace({ pathname: '/budgets/[budgetId]', params: { budgetId: saved.id } });
+  }, [saved, router]);
 
-  usePreventRemove(isDraft && hasContent && !savedId && !savingDraft, ({ data }) => {
+  usePreventRemove(isDraft && hasContent && !saved && !savingDraft, ({ repeat }) => {
+    const confirmation = captureConfirmation(budgetId, true);
     Alert.alert(t('budget.discard'), t('budget.unsavedChanges'), [
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('budget.discard'),
         style: 'destructive',
         onPress: () => {
+          if (!confirmation.isCurrent()) return;
           useBudgetStore.getState().discardDraft();
-          navigation.dispatch(data.action);
+          repeat();
         },
       },
     ]);
   });
 
   const save = async () => {
+    const confirmation = captureConfirmation(budgetId, true);
+    if (!confirmation.isCurrent()) return;
+    const openConfirmed = (id: string) => {
+      const isCurrent = () => {
+        const { draft, activeBudgetId } = useBudgetStore.getState();
+        return confirmation.sameSession() && !draft && activeBudgetId === id;
+      };
+      if (id && isCurrent()) setSaved({ id, isCurrent });
+    };
     setSaveError('');
+    setResolutionNotice('');
+    setStorageNotice(null);
     try {
-      const id = await useBudgetStore.getState().saveDraft();
-      if (id) setSavedId(id);
+      openConfirmed(await useBudgetStore.getState().saveDraft());
     } catch (error) {
-      if ((error as { code?: string }).code !== 'offline/no-connection')
+      if (!confirmation.isCurrent()) return;
+      if (error instanceof ConfirmedDraftStorageError) {
+        setStorageNotice({
+          message: error.message,
+          draft: record,
+          open: () => {
+            if (confirmation.isCurrent() && error.openBudget()) openConfirmed(error.budgetId);
+          },
+        });
+      } else if ((error as { code?: string }).code !== 'offline/no-connection') {
         setSaveError(toUserMessage(error, 'No se ha podido guardar. Vuelve a intentarlo.'));
+      }
     }
   };
 
+  const resolveOrdinaryAttempt = () => {
+    const confirmation = captureConfirmation(budgetId, true);
+    if (!confirmation.isCurrent()) return;
+    Alert.alert(
+      'Resolver alta anterior',
+      'Comprobaremos el intento anterior sin enviar otro presupuesto. Tus cambios seguirán en el borrador.',
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: 'Revisar y cerrar',
+          onPress: () => {
+            if (!confirmation.isCurrent()) return;
+            setSaveError('');
+            setResolutionNotice('');
+            void useBudgetStore
+              .getState()
+              .resolveOrdinaryAttempt()
+              .then((outcome) => {
+                if (!confirmation.isCurrent()) return;
+                if (outcome === 'unknown') {
+                  setSaveError(
+                    'No hay prueba definitiva del alta anterior. Conservamos ambos estados sin enviar otro presupuesto.',
+                  );
+                  return;
+                }
+                if (outcome === 'exact' && useBudgetStore.getState().ordinaryAttemptPending) {
+                  setResolutionNotice(
+                    'El presupuesto ya está guardado. Pulsa Guardar para abrirlo sin consumir otra plaza.',
+                  );
+                  return;
+                }
+                const evidence = {
+                  exact: 'El presupuesto anterior se guardó.',
+                  deleted: 'El presupuesto anterior se guardó y después se eliminó.',
+                  changed: 'El presupuesto anterior se guardó y cambió desde entonces.',
+                  'no-write': 'El intento anterior no escribió un presupuesto.',
+                };
+                setResolutionNotice(
+                  `${evidence[outcome]} Los cambios siguen en el borrador. Pulsa Guardar solo si quieres dar de alta otro presupuesto.`,
+                );
+              })
+              .catch((error: unknown) => {
+                if (confirmation.isCurrent())
+                  setSaveError(toUserMessage(error, 'No se ha podido resolver el alta anterior.'));
+              });
+          },
+        },
+      ],
+    );
+  };
+
   const title = isDraft ? 'Nuevo presupuesto' : 'Presupuesto';
+
+  if (isDraft && (openingDraft || draftOpenError))
+    return (
+      <>
+        <Stack.Screen options={{ title }} />
+        {openingDraft ? (
+          <LoadingScreen />
+        ) : (
+          <Screen edges={[]}>
+            <Notice tone="danger" title="No se ha podido abrir el borrador local">
+              <Text>{draftOpenError}</Text>
+            </Notice>
+            {uid && budgetJournalQa?.canProvision(uid) ? (
+              <Button
+                label="Preparar journal QA sintético"
+                onPress={() => {
+                  const confirmation = captureConfirmation(budgetId, true);
+                  Alert.alert(
+                    'Crear journal QA',
+                    'Solo para esta instalación de prueba y sus cuentas sintéticas.',
+                    [
+                      { text: 'Cancelar', style: 'cancel' },
+                      {
+                        text: 'Crear journal QA',
+                        onPress: () => {
+                          if (!confirmation.sameSession()) return;
+                          try {
+                            budgetJournalQa?.provision(uid, JOURNAL_QA_CONSENT);
+                            reopenDraft((value) => value + 1);
+                          } catch (error) {
+                            setDraftOpenError(
+                              toUserMessage(error, 'No se ha podido preparar el journal QA.'),
+                            );
+                          }
+                        },
+                      },
+                    ],
+                  );
+                }}
+              />
+            ) : null}
+            <Button
+              label="Volver a presupuestos"
+              variant="secondary"
+              onPress={() => router.back()}
+            />
+          </Screen>
+        )}
+      </>
+    );
 
   if (isDraft && !canCreate && !record)
     return (
@@ -224,6 +421,28 @@ export default function BudgetScreen() {
       {saveError ? (
         <Notice tone="danger" plain testID="budget-save-error">
           {saveError}
+        </Notice>
+      ) : null}
+      {isDraft && resolutionNotice ? (
+        <Notice tone="info" plain>
+          {resolutionNotice}
+        </Notice>
+      ) : null}
+      {isDraft && pendingOrdinary ? (
+        <Button
+          label="Resolver alta anterior"
+          variant="secondary"
+          disabled={savingDraft}
+          onPress={resolveOrdinaryAttempt}
+        />
+      ) : null}
+      {storageNotice && storageNotice.draft === record ? (
+        <Notice tone="warning" title={storageNotice.message}>
+          <Button
+            label="Abrir presupuesto guardado"
+            variant="secondary"
+            onPress={storageNotice.open}
+          />
         </Notice>
       ) : null}
       {!isDraft ? <SaveErrorNotice budgetId={budgetId} /> : null}

@@ -39,6 +39,7 @@ El estimador público calcula en Firebase Cloud Functions una horquilla orientat
 - La propuesta comercial documentada contempla Free con hasta 3 plazas compartidas entre presupuestos y proyectos, sin límites de catálogos o plantillas, y BudGenerator Pro a 19,99 €/mes + IVA mediante Stripe. La conversión conserva la plaza del presupuesto y borrar un documento no devuelve cuota; los detalles de facturación siguen abiertos.
 - Las cuentas `premium` y la administración manual deben conservarse hasta que se defina su transición. Los documentos BG-004, BG-005 y BG-009 son base de sus planes, no autorización de despliegue.
 - Los proyectos son una vista operativa del avance, no un sistema de facturación ni una herramienta completa de gestión de obras.
+- [BG-019](specs/BG-019-pagos.md) prevé un registro simple de cobros ya recibidos: la empresa anota importe y fecha, consulta el historial y ve el pendiente solo si se puede verificar el total del proyecto. No está activo en la aplicación.
 
 ## Brand Commitments
 
@@ -62,7 +63,13 @@ Desde cualquier día se puede registrar un trabajo puntual con una o más person
 
 ## Intercambio BC3 (FIEBDC-3)
 
-Catálogo, presupuestos y plantillas usan internamente el formato estándar FIEBDC. La empresa puede importar una base de precios BC3 en Catálogo (elige capítulos; no duplica partidas existentes ni cambia sus precios), importar una obra BC3 como presupuesto nuevo desde Presupuestos (vista previa con total y avisos; avisa de diferencias de total o medición y bloquea las referencias inválidas y las certificaciones) o como plantilla, y exportar `.bc3` desde Catálogo, el detalle de un presupuesto y el de una plantilla. Las unidades son libres (kg, pa, m²…). Cliente, número, ajuste y costes internos no tienen campo FIEBDC y no se exportan. El alta de partidas sigue siendo descripción, cantidad, unidad y precio; las mediciones por dimensiones y la descomposición del precio son un detalle opcional. Hay comprobaciones de importación con archivos reales de Presto, Arquímedes y TCQ. El catálogo toma el coste de una columna inequívoca rotulada `COSTE` o `COSTO` y conserva los atributos `~X` de los conceptos incorporados. Ver [Pruebas BC3](testing.md#bc3-con-ficheros-reales).
+Catálogo, presupuestos y plantillas usan internamente el formato estándar FIEBDC. La empresa puede importar una base de precios BC3 en Catálogo (elige capítulos; no duplica partidas existentes ni cambia sus precios), importar una obra BC3 como presupuesto nuevo desde Presupuestos (vista previa con total y avisos; avisa de diferencias de total o medición y bloquea las referencias inválidas y las certificaciones) o como plantilla, y exportar `.bc3` desde Catálogo, el detalle de un presupuesto y el de una plantilla. Las unidades son libres (kg, pa, m²…). Cliente, número y ajuste no se exportan. El alta de partidas sigue siendo descripción, cantidad, unidad y precio; las mediciones por dimensiones y la descomposición del precio son un detalle opcional. El catálogo conserva los atributos `~X` de los conceptos incorporados. Ver [Pruebas BC3](testing.md#bc3-con-ficheros-reales).
+
+En web, una columna rotulada `COSTE` o `COSTO` se separa del precio de venta en bases y obras. Los costes identificables no salen en el BC3 ni en los enlaces públicos. Si un precio histórico carece de evidencia de procedencia, los botones de salida abren una [revisión privada](specs/BG-018-bc3-web.md#privacidad-de-la-salida). Contrasta con el original los precios mostrados y confirma cada bloque: la confirmación solo vale para esa salida. Los vectores ambiguos y los costes no se pueden confirmar; edita el PVP o reimporta el original. Cancelar o cambiar de documento o sesión invalida la revisión. No se modifican los originales ni se migran datos guardados.
+
+Las mediciones BC3 se asocian a una ocurrencia de la partida por su ruta dentro de la obra. Si una ruta contradice los códigos o no se puede distinguir la ocurrencia, la vista previa bloquea la importación. La exportación escribe la ruta del árbol actual y conserva también la medición declarada sin desglose.
+
+En un BC3 de obra, el IVA explícito se conserva, incluido el 0 %. Solo si falta se aplica el 10 % con aviso; si el valor está presente y no es válido, se bloquea la importación. Los costes indirectos, gastos generales, beneficio industrial y baja de `~K` se conservan como metadatos: BudGenerator no los aplica a sus totales, aunque el programa receptor podría hacerlo.
 
 ## Product Principles
 

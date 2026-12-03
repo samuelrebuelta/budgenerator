@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { decimal, formatEuros } from '@bg/domain';
 import type { BudgetRecord } from '@bg/domain/budget/record';
 import { t } from '@bg/domain/i18n';
+import type { BudgetAdjustment } from '@bg/domain/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import { useBudgetStore } from '../../state/stores';
-import { Button, Card, Text, TextField } from '../../ui';
+import { Button, Card, Notice, Text, TextField } from '../../ui';
 import { runEdit } from './editing';
 import { recordTotals } from './model';
 
@@ -39,14 +40,16 @@ function Row({
   );
 }
 
-type Adjusting = 'descuento' | 'recargo' | null;
+type Adjusting = 'descuento' | 'recargo';
+type ApplyAdjustment = (adjustment: BudgetAdjustment | undefined) => boolean | void | 'stale';
+type AdjustmentForm = { kind: Adjusting; apply?: ApplyAdjustment };
 
-/**
- * Totals of the web's `BudgetSummary`: `budgetTotals` of `@bg/domain` over the canonical document
- * (`recordTotals`), VAT rate, discount (lowers the subtotal) or surcharge (folded into the item
- * prices) and the internal margin. Nothing is computed here.
- */
-export function BudgetSummaryCard({
+export interface BudgetSummaryEdits {
+  updateIvaRate(rate: number): void;
+  captureAdjustment(): ApplyAdjustment | undefined;
+}
+
+export function OrdinaryBudgetSummaryCard({
   record,
   isDraft,
   readOnly,
@@ -57,7 +60,36 @@ export function BudgetSummaryCard({
 }) {
   const updateAdjustment = useBudgetStore((state) => state.updateAdjustment);
   const updateIvaRate = useBudgetStore((state) => state.updateIvaRate);
-  const [adjusting, setAdjusting] = useState<Adjusting>(null);
+  return (
+    <BudgetSummaryCard
+      record={record}
+      edits={
+        readOnly
+          ? undefined
+          : {
+              updateIvaRate: (rate) => runEdit(isDraft, () => updateIvaRate(rate)),
+              captureAdjustment: () => (value) => runEdit(isDraft, () => updateAdjustment(value)),
+            }
+      }
+    />
+  );
+}
+
+/**
+ * Totals of the web's `BudgetSummary`: `budgetTotals` of `@bg/domain` over the canonical document
+ * (`recordTotals`), VAT rate, discount (lowers the subtotal) or surcharge (folded into the item
+ * prices) and the internal margin. Nothing is computed here.
+ */
+export function BudgetSummaryCard({
+  record,
+  edits,
+}: {
+  record: BudgetRecord;
+  edits?: BudgetSummaryEdits;
+}) {
+  const [form, setForm] = useState<AdjustmentForm>();
+  const currentForm = useRef<AdjustmentForm | undefined>(undefined);
+  const adjusting = form?.kind;
   const [percent, setPercent] = useState('');
   const [reason, setReason] = useState('');
   const totals = recordTotals(record);
@@ -73,11 +105,31 @@ export function BudgetSummaryCard({
   const maxPercent = adjusting === 'descuento' ? 100 : 1000;
   const canApply = pct > 0 && pct <= maxPercent;
 
+  const changeForm = (next?: AdjustmentForm) => {
+    currentForm.current = next;
+    setForm(next);
+  };
+
+  const begin = (kind: Adjusting) => {
+    const apply = edits?.captureAdjustment();
+    if (!apply) return;
+    setPercent('');
+    setReason('');
+    changeForm({ kind, apply });
+  };
+
   const apply = () => {
-    if (!canApply || !adjusting) return;
-    const multiplier = adjusting === 'descuento' ? 1 - pct / 100 : 1 + pct / 100;
-    runEdit(isDraft, () => updateAdjustment({ multiplier, reason }));
-    setAdjusting(null);
+    if (!edits || !canApply || !form?.apply || currentForm.current !== form) return;
+    const multiplier = form.kind === 'descuento' ? 1 - pct / 100 : 1 + pct / 100;
+    const result = form.apply({ multiplier, reason });
+    if (result === 'stale') changeForm({ kind: form.kind });
+    else if (result !== false) changeForm();
+  };
+
+  const review = () => {
+    if (!form || form.apply || currentForm.current !== form) return;
+    const confirm = edits?.captureAdjustment();
+    if (confirm) changeForm({ kind: form.kind, apply: confirm });
   };
 
   return (
@@ -121,12 +173,15 @@ export function BudgetSummaryCard({
               hideLabel
               value={String(ivaPercent)}
               keyboardType="number-pad"
-              editable={!readOnly}
+              editable={!!edits}
               maxLength={3}
-              onChangeText={(value) => {
-                const next = Math.max(0, Math.min(100, Number(value.replace(/\D/g, '')) || 0));
-                if (next !== ivaPercent) runEdit(isDraft, () => updateIvaRate(next / 100));
-              }}
+              onChangeText={
+                edits &&
+                ((value) => {
+                  const next = Math.max(0, Math.min(100, Number(value.replace(/\D/g, '')) || 0));
+                  if (next !== ivaPercent) edits.updateIvaRate(next / 100);
+                })
+              }
               testID="budget-iva-rate"
             />
           </View>
@@ -147,39 +202,31 @@ export function BudgetSummaryCard({
         testID="budget-total"
       />
 
-      {!readOnly && !hasAdjustment && !adjusting ? (
+      {edits && !hasAdjustment && !adjusting ? (
         <View style={styles.actions}>
           <Button
             label={t('summary.addDiscount')}
             variant="ghost"
             icon="minus"
-            onPress={() => {
-              setPercent('');
-              setReason('');
-              setAdjusting('descuento');
-            }}
+            onPress={() => begin('descuento')}
           />
           <Button
             label={t('summary.addSurcharge')}
             variant="ghost"
             icon="plus"
-            onPress={() => {
-              setPercent('');
-              setReason('');
-              setAdjusting('recargo');
-            }}
+            onPress={() => begin('recargo')}
           />
         </View>
       ) : null}
-      {!readOnly && hasAdjustment && !adjusting ? (
+      {edits && hasAdjustment && !adjusting ? (
         <Button
           label={adjustmentPercent < 0 ? t('summary.removeDiscount') : t('summary.removeSurcharge')}
           variant="ghost"
           icon="x"
-          onPress={() => runEdit(isDraft, () => updateAdjustment(undefined))}
+          onPress={() => edits.captureAdjustment()?.(undefined)}
         />
       ) : null}
-      {adjusting ? (
+      {edits && adjusting ? (
         <View style={styles.adjusting}>
           <Text variant="label" weight="semibold">
             {adjusting === 'descuento' ? t('summary.newDiscount') : t('summary.newSurcharge')}
@@ -198,13 +245,22 @@ export function BudgetSummaryCard({
             autoCapitalize="sentences"
             onChangeText={setReason}
           />
+          {!form?.apply ? (
+            <>
+              <Notice accessible tone="danger" title="El presupuesto ha cambiado">
+                Conservamos el porcentaje y el motivo. Revisa los importes actuales y vuelve a
+                confirmar el ajuste.
+              </Notice>
+              <Button label="Revisar ajuste actualizado" variant="secondary" onPress={review} />
+            </>
+          ) : null}
           <View style={styles.actions}>
-            <Button label={t('common.cancel')} variant="ghost" onPress={() => setAdjusting(null)} />
+            <Button label={t('common.cancel')} variant="ghost" onPress={() => changeForm()} />
             <Button
               label={
                 adjusting === 'descuento' ? t('summary.applyDiscount') : t('summary.applySurcharge')
               }
-              disabled={!canApply}
+              disabled={!canApply || !form?.apply}
               onPress={apply}
             />
           </View>

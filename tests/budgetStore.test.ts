@@ -24,6 +24,8 @@ import {
 } from '../src/entities/construction-document/model';
 import { useUserStore } from '../src/entities/user/model/store';
 import { setSessionUid } from '../src/shared/model/session';
+import { flushOfflineSnapshots, readOfflineValue } from '@bg/app-core/offlineStateCache';
+import { memoryDraftStorage } from '../packages/app-core/tests/memoryPorts';
 import { budgetRecord, sampleDocument, user } from './fixtures';
 
 const draftView = () => budgetView(store.getState().draft!);
@@ -32,6 +34,7 @@ const activeView = () => budgetView(store.getState().records.find((r) => r.id ==
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  vi.stubGlobal('sessionStorage', memoryDraftStorage().drafts);
   setSessionUid('alice');
   resetBudgetStore();
   useUserStore.setState({ userData: user(), loaded: true });
@@ -53,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   resetBudgetStore();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -158,6 +162,60 @@ it('ignores a previous user response after the session changes', async () => {
   resolve([budgetRecord()]);
   await loading;
   expect(store.getState().records).toEqual([]);
+});
+
+it('keeps the newest list in state, offline snapshot and save revision for the same UID', async () => {
+  const slow = Promise.withResolvers<BudgetRecord[]>();
+  const newest = budgetRecord('a', { revision: 6 });
+  api.fetchBudgets.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([newest]);
+  const first = store.getState().loadBudgets('alice');
+  await store.getState().loadBudgets('alice');
+  slow.resolve([budgetRecord('a', { revision: 2 })]);
+  await first;
+
+  expect(store.getState().records).toEqual([newest]);
+  flushOfflineSnapshots();
+  expect(await readOfflineValue('session:alice:budget-records')).toMatchObject({
+    records: [newest],
+  });
+  store.getState().setActiveBudget('a');
+  store.getState().updateInfo({ clientName: 'Cliente editado' });
+  await flushBudgetWrites();
+  expect(api.saveBudget).toHaveBeenLastCalledWith('alice', expect.anything(), 6);
+});
+
+it('does not publish the result of a budget list request that already timed out', async () => {
+  const slow = Promise.withResolvers<BudgetRecord[]>();
+  const previous = budgetRecord('previous');
+  api.fetchBudgets.mockResolvedValueOnce([previous]).mockReturnValueOnce(slow.promise);
+  await store.getState().loadBudgets('alice');
+  const result = store
+    .getState()
+    .loadBudgets('alice')
+    .then(
+      () => 'loaded',
+      () => 'timeout',
+    );
+  await vi.advanceTimersByTimeAsync(15_000);
+  slow.resolve([budgetRecord('late')]);
+
+  expect(await result).toBe('timeout');
+  expect(store.getState().records).toEqual([previous]);
+  flushOfflineSnapshots();
+  expect(await readOfflineValue('session:alice:budget-records')).toMatchObject({
+    records: [previous],
+  });
+});
+
+it('ignores a response from before a store reset even if the UID is unchanged', async () => {
+  const slow = Promise.withResolvers<BudgetRecord[]>();
+  api.fetchBudgets.mockReturnValueOnce(slow.promise);
+  const load = store.getState().loadBudgets('alice');
+  resetBudgetStore();
+  slow.resolve([budgetRecord('before-reset')]);
+  await load;
+
+  expect(store.getState()).toMatchObject({ records: [], loaded: false, legacyCount: 0 });
 });
 
 it('retains IVA when a template becomes a draft and keeps its FIEBDC content', () => {

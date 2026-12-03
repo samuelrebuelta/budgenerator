@@ -1,5 +1,21 @@
-import type { ProjectProgress, ProjectWorkItem } from './types';
+import type { Project, ProjectProgress, ProjectTask, ProjectWorkItem } from './types';
 import { money, taskAmount } from '../lib/budgetMath.js';
+
+export function projectProgressPercent(
+  mode: ProjectProgress['mode'],
+  totalConcepts: number,
+  completedConcepts: number,
+  totalAmount: number,
+  completedAmount: number,
+) {
+  if (totalConcepts === 0) return 0;
+  if (completedConcepts === totalConcepts) return 100;
+  const ratio =
+    mode === 'amount' && totalAmount > 0
+      ? completedAmount / totalAmount
+      : completedConcepts / totalConcepts;
+  return Math.min(99, Math.max(0, Math.round(ratio * 100)));
+}
 
 export function calculateProjectProgress(workItems: ProjectWorkItem[]): ProjectProgress {
   const tasks = workItems
@@ -30,21 +46,19 @@ export function calculateProjectProgress(workItems: ProjectWorkItem[]): ProjectP
     )
       ? 'amount'
       : 'concepts';
-  const roundedPercent =
-    totalConcepts === 0
-      ? 0
-      : Math.round(
-          mode === 'amount'
-            ? (roundedCompletedAmount / totalAmount) * 100
-            : (completedConcepts / totalConcepts) * 100,
-        );
   const status =
     completedConcepts === 0 || totalConcepts === 0
       ? 'pending'
       : completedConcepts === totalConcepts
         ? 'completed'
         : 'in_progress';
-  const percent = status === 'completed' ? 100 : Math.min(99, roundedPercent);
+  const percent = projectProgressPercent(
+    mode,
+    totalConcepts,
+    completedConcepts,
+    totalAmount,
+    roundedCompletedAmount,
+  );
 
   return {
     mode,
@@ -78,5 +92,54 @@ export function workItemProgress(item: ProjectWorkItem, mode: ProjectProgress['m
     totalAmount,
     completedAmount,
     percent: Math.max(0, Math.min(100, percent)),
+  };
+}
+
+function amountForCompletedTasks(tasks: ProjectTask[]) {
+  return money(tasks.reduce((total, task) => total + (task.completedAt ? taskAmount(task) : 0), 0));
+}
+
+export function progressAfterWorkItemChange(
+  project: Project,
+  before: ProjectWorkItem,
+  after: ProjectWorkItem,
+  completedAt: string,
+): ProjectProgress & { completedAt?: string } {
+  const completedConcepts = Math.max(
+    0,
+    Math.min(
+      project.totalConcepts,
+      project.completedConcepts +
+        after.tasks.filter((task) => task.completedAt).length -
+        before.tasks.filter((task) => task.completedAt).length,
+    ),
+  );
+  const completedAmount = money(
+    project.completedAmount +
+      amountForCompletedTasks(after.tasks) -
+      amountForCompletedTasks(before.tasks),
+  );
+  const status =
+    completedConcepts === 0
+      ? 'pending'
+      : completedConcepts === project.totalConcepts
+        ? 'completed'
+        : 'in_progress';
+  const percent = projectProgressPercent(
+    project.mode,
+    project.totalConcepts,
+    completedConcepts,
+    project.totalAmount,
+    completedAmount,
+  );
+  return {
+    mode: project.mode,
+    totalConcepts: project.totalConcepts,
+    completedConcepts,
+    totalAmount: project.totalAmount,
+    completedAmount,
+    percent,
+    status,
+    ...(status === 'completed' ? { completedAt: project.completedAt ?? completedAt } : {}),
   };
 }

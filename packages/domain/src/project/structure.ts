@@ -8,6 +8,22 @@ export interface ProjectProgressState {
   updatedAt: string;
 }
 
+/** Apply the authoritative map to every chapter, including the history of voided supplements. */
+export function workItemsWithCompletion(
+  workItems: ProjectWorkItem[],
+  completed: Readonly<ProjectProgressState['completed']>,
+): ProjectWorkItem[] {
+  return workItems.map((item) => ({
+    ...item,
+    tasks: item.tasks.map((task) => {
+      const next = { ...task };
+      if (Object.hasOwn(completed, task.id)) next.completedAt = completed[task.id];
+      else delete next.completedAt;
+      return next;
+    }),
+  }));
+}
+
 /**
  * Derived project structure: chapters and items of the locked budget document plus the
  * supplements, with completion dates applied. Nothing here is persisted.

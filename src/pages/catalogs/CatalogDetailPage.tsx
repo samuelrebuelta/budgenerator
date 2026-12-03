@@ -23,6 +23,8 @@ import { normalizeUnit, unitLabel } from '@/shared/types';
 import type { CatalogPart, Unit } from '@/shared/types';
 import type { BaseCatalog, CatalogView } from '@/entities/catalog';
 import { ExportBc3Button, ImportBc3Dialog } from '@/features/bc3-exchange';
+import { starterCatalogEntry } from '@/features/company-setup/dataset';
+import { useProfileStore } from '@/entities/profile';
 import type { TradeImportScope } from '@/entities/catalog';
 import {
   Alert,
@@ -32,6 +34,8 @@ import {
   EditableRow,
   EditableRowHeader,
   PageLayout,
+  PageLink,
+  buttonClassName,
   PageHeader,
   PageHeaderSkeleton,
   Modal,
@@ -68,10 +72,12 @@ function getCatalogColumns(): ColumnDef[] {
 }
 
 function CatalogEditor({ catalog }: { catalog: CatalogView }) {
+  const starterEntry = starterCatalogEntry('catalog');
+  const needsSetup = useProfileStore((s) => s.loaded && !s.profile.setup);
   const addPart = useCatalogStore((s) => s.addPart);
   const importTrade = useCatalogStore((s) => s.importTrade);
   const importDocument = useCatalogStore((s) => s.importDocument);
-  const catalogDocument = useCatalogStore((s) => s.record?.document);
+  const catalogRecord = useCatalogStore((s) => s.record);
   const conflict = useCatalogStore((s) => s.conflict);
   const reloadCatalog = useCatalogStore((s) => s.reloadCatalog);
   const overwriteCatalog = useCatalogStore((s) => s.overwriteCatalog);
@@ -235,14 +241,36 @@ function CatalogEditor({ catalog }: { catalog: CatalogView }) {
         <span>{t('catalog.disclaimer')}</span>
       </div>
 
+      {starterEntry && needsSetup && (
+        <Alert
+          className="mb-4"
+          role="none"
+          title="Configura tu catálogo por oficio"
+          action={
+            <PageLink to={starterEntry} className={buttonClassName({ variant: 'secondary' })}>
+              Preparar catálogo
+            </PageLink>
+          }
+        >
+          Elige los trabajos que haces y añade partidas con precios de partida. Tus tarifas actuales
+          se conservan.
+        </Alert>
+      )}
       <div className="mb-4 flex flex-wrap gap-2">
         <Button variant="secondary" data-tour="category-import" onClick={openTradeImporter}>
           <Download size={16} /> Importar por categoría
         </Button>
         <ImportBc3Dialog
           target="catalog"
+          scope={catalogRecord}
+          destinationId={catalogRecord?.id}
+          disabled={!catalogRecord}
           onConfirm={async (document) => {
-            const result = await importDocument(document);
+            if (!catalogRecord || useCatalogStore.getState().record !== catalogRecord)
+              throw new Error('El catálogo ha cambiado. Vuelve a seleccionar el archivo.');
+            const result = await importDocument(document, {
+              expectedRevision: catalogRecord.revision,
+            });
             setImportMessage(
               result.addedConcepts
                 ? `Se añadieron ${result.addedConcepts} partidas y ${result.addedParts} capítulos desde el archivo BC3.`
@@ -250,7 +278,12 @@ function CatalogEditor({ catalog }: { catalog: CatalogView }) {
             );
           }}
         />
-        <ExportBc3Button document={catalogDocument} name="catalogo-budgenerator" />
+        <ExportBc3Button
+          document={catalogRecord?.document}
+          documentId={catalogRecord ? `catalog/${catalogRecord.id}` : undefined}
+          documentRevision={catalogRecord?.revision}
+          name="catalogo-budgenerator"
+        />
         {catalog.parts.length > 0 && (
           <Button variant="secondary" onClick={toggleAllParts}>
             {allPartsCollapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
@@ -570,6 +603,16 @@ function CatalogEditor({ catalog }: { catalog: CatalogView }) {
 
         {!selectedCategory && (
           <>
+            {starterEntry && (
+              <div className="mb-4 shrink-0 rounded-card border border-line bg-surface px-3 py-2">
+                <PageLink to={starterEntry} className={buttonClassName({ variant: 'link' })}>
+                  Catálogo base por oficio
+                </PageLink>
+                <p className="text-sm text-ink-muted">
+                  Elige qué añadir con precios de partida, sin cambiar tus tarifas actuales.
+                </p>
+              </div>
+            )}
             <p className="shrink-0 text-sm leading-6 text-gray-600">
               Estas categorías pueden servirte de inspiración: puedes añadir y personalizar más
               capítulos y partidas según tu forma de trabajar.

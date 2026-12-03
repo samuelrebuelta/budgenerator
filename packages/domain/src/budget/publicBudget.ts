@@ -1,11 +1,11 @@
 import {
   CONTENT_CHUNK_BYTES,
-  contentOf,
   decodeContent,
-  documentTotals,
   projectWorkItems,
   toPublicContent,
   utf8ByteLength,
+  type PriceReviewContext,
+  type PriceReviewReceipt,
 } from '../construction-document/index.js';
 import type { CompanyProfile, PublicBudget } from '../types/index.js';
 import { assertPublishable, type BudgetRecord } from './record';
@@ -33,21 +33,38 @@ export interface SharedBudget {
 
 export const SHARE_TTL_MS = 30 * 86400000;
 
+export function publicBudgetReviewContext(
+  record: BudgetRecord,
+  ownerUid: string,
+  sessionRevision = 0,
+): PriceReviewContext {
+  return {
+    channel: 'public-link',
+    scope: {
+      uid: ownerUid,
+      sessionRevision,
+      documentId: record.id,
+      documentRevision: record.revision,
+    },
+  };
+}
+
 export function buildSharedBudget(
   record: BudgetRecord,
   company: CompanyProfile,
   ownerUid: string,
   now = Date.now(),
+  review?: PriceReviewReceipt,
+  sessionRevision = 0,
 ): SharedBudget {
-  assertPublishable(record);
-  const totals = documentTotals(record.document);
-  const business = record.document.business;
-  const adjustedPrice = new Map<string, number>();
-  for (const node of totals.nodes.values())
-    if (!node.chapter) adjustedPrice.set(node.conceptId, node.adjustedUnitPrice);
   const content = JSON.stringify(
-    toPublicContent(contentOf(record.document), (id) => adjustedPrice.get(id) ?? null),
+    toPublicContent(record.document, {
+      scope: publicBudgetReviewContext(record, ownerUid, sessionRevision).scope,
+      review,
+      validate: (document) => assertPublishable({ ...record, document }),
+    }),
   );
+  const business = record.document.business;
   if (utf8ByteLength(content) > CONTENT_CHUNK_BYTES)
     throw new Error('El presupuesto es demasiado grande para compartirlo por enlace.');
   const multiplier = business.adjustment?.multiplier ?? 1;

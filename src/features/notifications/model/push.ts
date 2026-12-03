@@ -18,6 +18,8 @@ export type { PushAvailability } from './pushAvailability';
 const INSTALLATION_KEY = 'budgenerator:notification-installation:v1';
 const PENDING_REVOCATIONS_KEY = 'budgenerator:notification-revocations:v1';
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
+// BG-015 demo runs entirely against emulators; FCM has no local emulator.
+const pushDisabledForStarterDemo = import.meta.env.VITE_STARTER_RELEASE_MODE === 'demo';
 const registrationsInFlight = new Map<string, Set<Promise<void>>>();
 const installationsClosing = new Set<string>();
 
@@ -39,6 +41,7 @@ function browserEnvironment(): Omit<PushEnvironment, 'messagingSupported' | 'ser
 }
 
 export async function getPushAvailability(): Promise<PushAvailability> {
+  if (pushDisabledForStarterDemo) return 'unsupported';
   const environment = browserEnvironment();
   if (
     !environment.secureContext ||
@@ -78,6 +81,7 @@ function installationId() {
 }
 
 export function currentPushInstallationId() {
+  if (pushDisabledForStarterDemo) return null;
   try {
     const stored = localStorage.getItem(INSTALLATION_KEY);
     return stored &&
@@ -114,6 +118,7 @@ async function waitForInstallationRegistrations(id: string) {
 }
 
 export async function activatePushOnThisDevice(refreshStaleRegistration = false) {
+  if (pushDisabledForStarterDemo) throw new Error('push_unsupported');
   const ownerUid = auth.currentUser?.uid;
   if (!ownerUid) throw new Error('push_owner_changed');
   const environment = browserEnvironment();
@@ -232,6 +237,7 @@ function savePendingRevocations(value: PendingRevocation[]) {
 }
 
 export async function reconcilePendingPushRevocations(uid: string) {
+  if (pushDisabledForStarterDemo) return;
   const all = readPendingRevocations();
   const pendingForUser = all.filter((item) => item.uid === uid);
   const stillPending = all.filter((item) => item.uid !== uid);
@@ -275,7 +281,12 @@ export function completeCurrentDeviceSignOut(installationId: string) {
 export async function listenForForegroundLeadNotifications(
   listener: (notification: ForegroundLeadNotification) => void,
 ) {
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return () => {};
+  if (
+    pushDisabledForStarterDemo ||
+    typeof Notification === 'undefined' ||
+    Notification.permission !== 'granted'
+  )
+    return () => {};
   try {
     const messagingApi = await import('firebase/messaging');
     if (!(await messagingApi.isSupported())) return () => {};

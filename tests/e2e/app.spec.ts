@@ -1,10 +1,22 @@
 import { test, expect, type Page, type Download } from '@playwright/test';
-import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { initializeTestEnvironment, type RulesTestContext } from '@firebase/rules-unit-testing';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { decodeContent, projectCatalogParts } from '@bg/domain/construction-document';
 import { seedDocument, writeStoredDocument } from './seed';
+import type { ConstructionDocument } from '@bg/domain/construction-document';
 const email = 'budgenerator@gmail.com';
 const password = 'Local-emulator-Only-2026';
 const project = process.env.E2E_FIREBASE_PROJECT_ID ?? 'demo-cimbra';
@@ -294,6 +306,1248 @@ async function login(page: Page, mail = email) {
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Presupuestos', exact: true })).toBeVisible();
 }
+
+test.describe('BG-015', () => {
+  test.skip(process.env.VITE_STARTER_RELEASE_MODE !== 'demo', 'La edición se prueba solo en demo.');
+  const afterSetupKey = (uid: string) => `budgenerator:welcome-tour:after-setup:${uid}`;
+
+  async function registerSetupAccount(page: Page, mail: string) {
+    await page.goto('/login');
+    await page.getByRole('button', { name: /Regístrate/ }).click();
+    await page.getByLabel('Email', { exact: true }).fill(mail);
+    await page.getByLabel('Contraseña', { exact: true }).fill(password);
+    await page.getByRole('checkbox', { name: /He leído y acepto/ }).check();
+    await page.getByRole('button', { name: 'Registrarse', exact: true }).click();
+    await expect(page).toHaveURL(/\/setup$/);
+  }
+
+  async function setupAccountId(mail: string) {
+    const response = await fetch(
+      `${authEmulatorUrl}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-key`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: mail, password, returnSecureToken: true }),
+      },
+    );
+    expect(response.ok).toBe(true);
+    return ((await response.json()) as { localId: string }).localId;
+  }
+
+  async function inspectSetup<T>(
+    action: (db: ReturnType<RulesTestContext['firestore']>) => Promise<T>,
+  ) {
+    const env = await initializeTestEnvironment({
+      projectId: project,
+      firestore: {
+        host: firestoreEmulator.hostname,
+        port: Number(firestoreEmulator.port),
+      },
+    });
+    try {
+      let result: T | undefined;
+      await env.withSecurityRulesDisabled(async (context) => {
+        result = await action(context.firestore());
+      });
+      return result;
+    } finally {
+      await env.cleanup();
+    }
+  }
+
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+  ]) {
+    test(`foco del nombre comercial queda visible con áreas seguras a ${width} px`, async ({
+      browser,
+    }, testInfo) => {
+      const page = await browser.newPage({
+        baseURL: testInfo.project.use.baseURL,
+        viewport: { width, height },
+        isMobile: true,
+        hasTouch: true,
+        reducedMotion: 'reduce',
+      });
+      try {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 20, bottom: 34 } });
+        await registerSetupAccount(page, `setup-focus-${width}@example.test`);
+        await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+        await expect(page.getByRole('banner')).toHaveCSS('padding-top', '20px');
+        const footer = page.locator('main footer');
+        await expect(footer).toHaveCSS('position', 'sticky');
+        await expect(footer).toHaveCSS('padding-bottom', '42px');
+        const company = page.getByLabel(/Nombre comercial/);
+        await page.keyboard.press('Tab');
+        await expect(company).toBeFocused();
+        await page.screenshot({ path: testInfo.outputPath(`setup-qa-focus-${width}.png`) });
+        await expect
+          .poll(() =>
+            company.evaluate((input: HTMLInputElement) => {
+              const field = input.getBoundingClientRect();
+              const label = input.labels![0]!.getBoundingClientRect();
+              const footerTop = input.form!.querySelector('footer')!.getBoundingClientRect().top;
+              return (
+                input.matches(':focus-visible') &&
+                label.top >= 20 &&
+                field.left >= 0 &&
+                field.right <= innerWidth &&
+                field.bottom <= Math.min(innerHeight - 34, footerTop)
+              );
+            }),
+          )
+          .toBe(true);
+      } finally {
+        await page.context().close();
+      }
+    });
+  }
+
+  test('alta, selección, revisión restaurada y primer presupuesto con tarifa importada', async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 320, height: 740 });
+    const mail = 'setup-web@example.test';
+    await registerSetupAccount(page, mail);
+    await expect(page.locator('.app-shell, [data-app-tour]')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath('setup-welcome-320.png') });
+    const company = page.getByLabel(/Nombre comercial/);
+    await company.fill('Obras de prueba');
+    await company.press('Enter');
+    await expect(page.getByRole('heading', { name: '¿Qué trabajos haces?' })).toBeFocused();
+    const trade = page.getByRole('checkbox', { name: /^Electricidad/ });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(trade).toBeFocused();
+    expect(await trade.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    await page.keyboard.press('Space');
+    await expect(trade).toBeChecked();
+    await page.getByRole('checkbox', { name: /^Carpintería de madera/ }).check();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: testInfo.outputPath('setup-trades-390.png') });
+    await page.getByRole('button', { name: /^Continuar/ }).click();
+    await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toBeFocused();
+    await expect(page.getByText('Precios de ejemplo sin IVA.', { exact: false })).toBeVisible();
+    const details = page.getByRole('button', { name: /^Electricidad/ });
+    await details.click();
+    const sheet = page.getByRole('dialog', { name: 'Electricidad' });
+    await sheet.getByRole('checkbox', { name: /Toma de corriente interior/ }).uncheck();
+    await page.screenshot({ path: testInfo.outputPath('setup-items-390.png') });
+    await page.keyboard.press('Escape');
+    await expect(details).toBeFocused();
+    await page.getByRole('button', { name: /Ajustar precios/ }).click();
+    await page.getByLabel('Nivel de precios de tu zona').selectOption('10');
+    await page.reload();
+    await expect(page.getByLabel('Nivel de precios de tu zona')).toHaveValue('10');
+    await details.click();
+    await expect(
+      sheet.getByRole('checkbox', { name: /Toma de corriente interior/ }),
+    ).not.toBeChecked();
+    await expect(sheet.getByText(/51,92/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: '¿Qué trabajos haces?' })).toBeVisible();
+    await page.goForward();
+    await expect(page.getByLabel('Nivel de precios de tu zona')).toHaveValue('10');
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.screenshot({
+      path: testInfo.outputPath('setup-review-desktop.png'),
+      fullPage: true,
+    });
+    await writeFile(
+      testInfo.outputPath('setup-review-desktop.aria.yml'),
+      await page.getByRole('main').ariaSnapshot(),
+    );
+    await page.getByRole('button', { name: 'Añadir a mi catálogo' }).click();
+    await expect(page.getByRole('heading', { name: 'Tu catálogo está listo' })).toBeFocused();
+    await expect(page.locator('.app-shell, [data-app-tour]')).toHaveCount(0);
+    const uid = await setupAccountId(mail);
+    expect(
+      await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid)),
+    ).toBeNull();
+    await page.screenshot({ path: testInfo.outputPath('setup-summary-desktop.png') });
+    const profile = await inspectSetup(async (db) =>
+      (await getDocFromServer(doc(db, `users/${uid}/profile/data`))).data(),
+    );
+    expect(profile).toMatchObject({
+      name: 'Obras de prueba',
+      setup: { status: 'completed', version: 1 },
+      trades: ['electricidad', 'carpinteria-madera'],
+    });
+    await page.getByRole('link', { name: 'Crear mi primer presupuesto' }).click();
+    await expect(page).toHaveURL(/\/budget\/new$/);
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid))).toBe(
+      'true',
+    );
+    await expect(page.locator('[data-app-tour]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Crear paso a paso', exact: true }).click();
+    const guided = page.getByRole('dialog', { name: 'Crear presupuesto paso a paso' });
+    await guided.getByRole('checkbox', { name: /^Electricidad/ }).check();
+    await guided.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await expect(guided.getByRole('checkbox', { name: /Toma de corriente interior/ })).toHaveCount(
+      0,
+    );
+    await guided.getByRole('checkbox', { name: /Punto de luz sencillo con interruptor/ }).check();
+    await guided.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await guided.getByRole('button', { name: 'Crear estructura', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Precio', exact: true })).toHaveValue(
+      '51.92',
+    );
+    await page.getByRole('spinbutton', { name: 'Cant.', exact: true }).fill('2');
+    await page.getByLabel('Nombre del cliente', { exact: true }).fill('Cliente ficticio BG-015');
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(page).toHaveURL(/\/budget\/[0-9a-f-]+$/);
+    await page.reload();
+    await expect(page.getByRole('spinbutton', { name: 'Precio', exact: true })).toHaveValue(
+      '51.92',
+    );
+  });
+
+  test('el historial parte de Bienvenida sin una entrada adicional y no omite el alta', async ({
+    page,
+  }) => {
+    const mail = 'setup-history@example.test';
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await registerSetupAccount(page, mail);
+    const welcome = page.getByRole('heading', { name: 'Vamos a preparar tu catálogo' });
+    const company = page.getByLabel(/Nombre comercial/);
+    const trades = page.getByRole('heading', { name: '¿Qué trabajos haces?' });
+    const review = page.getByRole('heading', { name: 'Tu catálogo base' });
+    await expect(welcome).toBeFocused();
+    const entryLength = await page.evaluate(() => history.length);
+    await company.fill('Obras de historial');
+    await company.press('Enter');
+    await expect(trades).toBeFocused();
+    const trade = page.getByRole('checkbox', { name: 'Electricidad', exact: true });
+    await trade.focus();
+    await trade.press('Space');
+    await page.getByRole('button', { name: /^Continuar/ }).press('Enter');
+    await expect(review).toBeFocused();
+    expect(await page.evaluate(() => history.length)).toBe(entryLength + 2);
+    await page.goBack();
+    await expect(trades).toBeFocused();
+    await expect(trade).toBeChecked();
+    const back = page.getByRole('button', { name: 'Atrás', exact: true });
+    await expect(back).toBeEnabled();
+    await back.press('Enter');
+    await expect(welcome).toBeFocused();
+    await expect(company).toHaveValue('Obras de historial');
+    await page.goForward();
+    await expect(trades).toBeFocused();
+    await expect(trade).toBeChecked();
+    await page.goForward();
+    await expect(review).toBeFocused();
+    const uid = await setupAccountId(mail);
+    await inspectSetup(async (db) => {
+      expect(
+        (await getDocFromServer(doc(db, `users/${uid}/profile/data`))).data()?.setup,
+      ).toBeUndefined();
+      expect((await getDocFromServer(doc(db, `users/${uid}/catalog/main`))).data()?.revision).toBe(
+        1,
+      );
+    });
+    expect(
+      await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid)),
+    ).toBeNull();
+  });
+
+  test('la primera comprobación lenta de servidor no monta la shell', async ({ page }) => {
+    let profileRequests = 0;
+    let reportHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      reportHeld = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/google.firestore.v1.Firestore/Listen/channel?**', async (route) => {
+      const body = route.request().postData();
+      if (body && decodeURIComponent(body).includes('/profile/data') && ++profileRequests === 2) {
+        reportHeld();
+        await released;
+      }
+      await route.continue();
+    });
+    const registered = registerSetupAccount(page, 'setup-slow@example.test');
+    try {
+      await Promise.race([
+        held,
+        registered.then(() => {
+          throw new Error('El segundo sondeo no se detuvo.');
+        }),
+      ]);
+      await expect(page).toHaveURL(/\/budgets$/);
+      await expect(page.getByRole('main', { name: 'Cargando contenido' })).toBeVisible();
+      await expect(page.locator('.app-shell, [data-app-tour]')).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await registered;
+    await expect(page.getByRole('heading', { name: 'Vamos a preparar tu catálogo' })).toBeVisible();
+  });
+
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1440, 900],
+  ]) {
+    test(`aviso flotante conserva geometría y foco al cambiar la conexión a ${width} px`, async ({
+      browser,
+    }, testInfo) => {
+      const page = await browser.newPage({
+        baseURL: testInfo.project.use.baseURL,
+        viewport: { width, height },
+        isMobile: width < 500,
+        hasTouch: width < 500,
+        reducedMotion: 'reduce',
+      });
+      const context = page.context();
+      try {
+        if (width < 500) {
+          const cdp = await context.newCDPSession(page);
+          await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+            insets: { top: 20, bottom: 34 },
+          });
+        }
+        if (width === 1440) {
+          await login(page);
+          await page.goto('/help');
+          await page.getByRole('link', { name: 'Catálogo base por oficio' }).press('Enter');
+        } else {
+          await registerSetupAccount(page, `setup-floating-${width}@example.test`);
+          if (width === 320) {
+            await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+            await page.keyboard.press('Tab');
+            const company = page.getByLabel(/Nombre comercial/);
+            await expect(company).toBeFocused();
+            await expect
+              .poll(() =>
+                company.evaluate(
+                  (node) =>
+                    node.getBoundingClientRect().bottom <
+                    document.querySelector('main footer')!.getBoundingClientRect().top,
+                ),
+              )
+              .toBe(true);
+            const field = await company.boundingBox();
+            await context.setOffline(true);
+            await expect(page.getByText('Sin conexión', { exact: true })).toBeVisible();
+            await page.keyboard.type('Obras QA');
+            await expect(company).toBeFocused();
+            await expect(company).toHaveValue('Obras QA');
+            expect(await company.boundingBox()).toEqual(field);
+            await page.screenshot({ path: testInfo.outputPath('setup-floating-input-320.png') });
+            await context.setOffline(false);
+            await expect(page.getByText('Sin conexión', { exact: true })).toHaveCount(0);
+            await expect(company).toBeFocused();
+            expect(await company.boundingBox()).toEqual(field);
+            await page.keyboard.press('Enter');
+          } else {
+            await page.getByRole('button', { name: 'Empezar', exact: true }).press('Enter');
+          }
+        }
+        await page
+          .getByRole('checkbox', { name: 'Reformas integrales', exact: true })
+          .press('Space');
+        await page.getByRole('button', { name: /^Continuar/ }).press('Enter');
+        const confirm = page.getByRole('button', { name: 'Añadir a mi catálogo' });
+        await expect(confirm).toBeEnabled();
+        await page.evaluate(() => document.fonts.ready);
+        const chapter = page.getByRole('button', { name: /^Electricidad/ });
+        await chapter.focus();
+        await page.keyboard.press('Tab');
+        const focused = page.getByRole('switch', { name: 'Incluir Electricidad' });
+        await expect(focused).toBeFocused();
+        await focused.evaluate((node) =>
+          window.scrollBy(0, node.getBoundingClientRect().top - 100),
+        );
+        const geometry = () =>
+          focused.evaluate((node) => {
+            const { top, bottom } = node.getBoundingClientRect();
+            const footer = node.closest('form')!.querySelector('footer')!.getBoundingClientRect();
+            return {
+              scroll: scrollY,
+              top,
+              bottom,
+              footer: footer.top,
+              pageHeight: document.documentElement.scrollHeight,
+            };
+          });
+        const before = await geometry();
+        expect(before.scroll).toBeGreaterThan(0);
+        await context.setOffline(true);
+        await expect(confirm).toBeDisabled();
+        await expect(focused).toBeFocused();
+        await page.screenshot({ path: testInfo.outputPath(`setup-floating-${width}.png`) });
+        expect(await geometry()).toEqual(before);
+        const announcement = page
+          .getByRole('status')
+          .filter({ hasText: /Sin conexión.*Puedes seguir preparando tu selección/ });
+        await expect(announcement).toHaveCount(1);
+        await expect(announcement).toHaveAttribute('aria-atomic', 'true');
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        // A dense list may not have a safe slot. Scroll intentionally only after checking no reflow.
+        await page.evaluate(async () => {
+          window.scrollTo(0, 0);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          );
+        });
+        const priceNotice = page
+          .getByRole('status')
+          .filter({ hasText: 'Precios de ejemplo sin IVA' });
+        await expect(priceNotice).toBeVisible();
+        const floating = page.locator('.setup-offline-notice');
+        const position = await priceNotice.evaluate((price) => {
+          const notice = document.querySelector<HTMLElement>('.setup-offline-notice')!;
+          const a = notice.getBoundingClientRect();
+          const b = price.getBoundingClientRect();
+          const visible = getComputedStyle(notice).visibility === 'visible';
+          return {
+            visible,
+            coversPrices:
+              visible &&
+              a.left < b.right &&
+              a.right > b.left &&
+              a.top < b.bottom &&
+              a.bottom > b.top,
+          };
+        });
+        await page.screenshot({ path: testInfo.outputPath(`qa-3ba-precios-${width}.png`) });
+        expect.soft(position.coversPrices, `aviso de precios despejado a ${width} px`).toBe(false);
+        if (width === 320)
+          expect(position.visible, 'sin hueco visual: queda el anuncio accesible').toBe(false);
+        if (position.visible) {
+          const toastRect = (await floating.boundingBox())!;
+          expect(toastRect.y).toBeGreaterThanOrEqual(width < 500 ? 20 : 0);
+          expect(toastRect.y + toastRect.height).toBeLessThanOrEqual(
+            height - (width < 500 ? 34 : 0),
+          );
+          for (const control of [
+            focused.locator('xpath=ancestor::label'),
+            confirm,
+            page.getByRole('navigation', { name: 'Pasos del asistente' }),
+            page.getByRole('heading', { level: 1 }),
+          ]) {
+            const rect = (await control.boundingBox())!;
+            expect
+              .soft(
+                toastRect.y + toastRect.height <= rect.y ||
+                  toastRect.y >= rect.y + rect.height ||
+                  toastRect.x + toastRect.width <= rect.x ||
+                  toastRect.x >= rect.x + rect.width,
+              )
+              .toBe(true);
+          }
+        } else {
+          await expect(confirm).toHaveAccessibleDescription(/Sin conexión/);
+          await expect(announcement).toHaveCount(1);
+        }
+        await page.evaluate((scroll) => window.scrollTo(0, scroll), before.scroll);
+        await context.setOffline(false);
+        await expect(confirm).toBeEnabled();
+        await expect(focused).toBeFocused();
+        expect(await geometry()).toEqual(before);
+        await expect(announcement).toHaveCount(0);
+        await focused.press('Space');
+        await expect(focused).not.toBeChecked();
+        await context.setOffline(true);
+        await expect(announcement).toHaveCount(1);
+        await expect(focused).not.toBeChecked();
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  test('3B-A conserva el foco del CTA sin guardar offline por clic, Enter o requestSubmit', async ({
+    context,
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mail = 'qa-3ba-cta@example.test';
+    await registerSetupAccount(page, mail);
+    await page.getByRole('button', { name: 'Empezar', exact: true }).press('Enter');
+    await page.getByRole('checkbox', { name: 'Electricidad', exact: true }).press('Space');
+    await page.getByRole('button', { name: /^Continuar/ }).press('Enter');
+    const confirm = page.getByRole('button', { name: 'Añadir a mi catálogo' });
+    await expect(confirm).toBeEnabled();
+    await confirm.focus();
+    const uid = await setupAccountId(mail);
+    const readSetup = () =>
+      inspectSetup(async (db) => {
+        const profile = await getDocFromServer(doc(db, `users/${uid}/profile/data`));
+        const catalog = await getDocFromServer(doc(db, `users/${uid}/catalog/main`));
+        return { setup: profile.data()?.setup, revision: catalog.data()?.revision };
+      });
+    const before = await readSetup();
+    await context.setOffline(true);
+    await expect(confirm).toBeDisabled();
+    await page.screenshot({
+      path: testInfo.outputPath('qa-3ba-cta-390.png'),
+      animations: 'disabled',
+    });
+    await expect(confirm).toBeFocused();
+    await expect(confirm).toHaveAttribute('aria-disabled', 'true');
+    await expect(confirm).toHaveCSS('cursor', 'not-allowed');
+    const rect = (await confirm.boundingBox())!;
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.keyboard.press('Enter');
+    await confirm.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit(button));
+    await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(await readSetup()).toEqual(before);
+    await context.setOffline(false);
+    await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeFocused();
+  });
+
+  test('3B-A el diálogo de equipo cabe y sus dos cierres quedan operables', async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const longCrew = 'ElectroinfraestructurasExtraordinariamenteLargas';
+    await inspectSetup((db) =>
+      setDoc(doc(db, 'users', primaryUid, 'crews', 'crew-wrap-fixture'), {
+        id: 'crew-wrap-fixture',
+        label: longCrew,
+        color: 'blue',
+        memberIds: ['member-demo-ana'],
+        status: 'active',
+        createdAt: '2026-10-01T10:00:00.000Z',
+        updatedAt: '2026-10-01T10:00:00.000Z',
+      }),
+    );
+    try {
+      await login(page);
+      await page.goto('/projects/project-navigation');
+      const open = page.getByRole('button', { name: 'Asignar equipo' });
+      const dialog = page.getByRole('dialog', { name: 'Asignar equipo al proyecto' });
+      const close = dialog.getByRole('button', { name: 'Cerrar', exact: true });
+      for (const [width, height] of [
+        [320, 568],
+        [390, 844],
+        [1440, 900],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await open.click();
+        await expect(dialog.getByRole('heading', { name: 'Personas', exact: true })).toBeVisible();
+        await expect(close.first()).toBeFocused();
+        await page.screenshot({
+          path: testInfo.outputPath(`qa-cuadrillas-${width}.png`),
+          animations: 'disabled',
+        });
+        for (const name of ['Cuadrilla Norte', longCrew]) {
+          const row = dialog.getByRole('listitem').filter({ hasText: name });
+          const counter = row.getByText('1 integrante activo', { exact: true });
+          await expect(counter).toBeVisible();
+          const text = await counter.evaluate((node, label) => {
+            const row = node.closest('li')!;
+            const button = row.querySelector('button')!.getBoundingClientRect();
+            const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+            let nameNode = walker.nextNode();
+            while (nameNode && nameNode.textContent?.trim() !== label) nameNode = walker.nextNode();
+            const lines = (part: Node) => {
+              const range = document.createRange();
+              range.selectNodeContents(part);
+              return [...range.getClientRects()].filter((rect) => rect.width > 0);
+            };
+            const nameLines = lines(nameNode!);
+            const countLines = lines(node);
+            return {
+              visible: [...nameLines, ...countLines].every(
+                ({ left, right }) => left >= 0 && right <= button.left,
+              ),
+              separate: countLines[0]!.top >= nameLines.at(-1)!.bottom - 1,
+              wrapped: nameLines.length > 1,
+              target: button.width >= 44 && button.height >= 44,
+            };
+          }, name);
+          expect
+            .soft(text.visible, `${name}: nombre y contador sin recorte a ${width} px`)
+            .toBe(true);
+          expect.soft(text.target, `Asignar conserva su tamaño a ${width} px`).toBe(true);
+          if (width < 640) {
+            expect.soft(text.separate, `contador independiente a ${width} px`).toBe(true);
+            if (name === longCrew)
+              expect.soft(text.wrapped, `palabra larga envuelta a ${width} px`).toBe(true);
+          }
+        }
+        const contained = await dialog.evaluate((node) => {
+          const panel = node.querySelector('.ui-modal-panel')!;
+          return (
+            [panel, ...node.querySelectorAll('button')].every((element) => {
+              const { left, right } = element.getBoundingClientRect();
+              return (
+                left >= 0 && right <= innerWidth && element.scrollWidth <= element.clientWidth + 1
+              );
+            }) && node.scrollWidth <= node.clientWidth
+          );
+        });
+        expect.soft(contained, `diálogo y controles íntegros a ${width} px`).toBe(true);
+        if (!contained) {
+          await page.keyboard.press('Escape');
+          continue;
+        }
+        for (const button of await close.all()) {
+          const rect = (await button.boundingBox())!;
+          expect(rect.y).toBeGreaterThanOrEqual(0);
+          expect(rect.y + rect.height).toBeLessThanOrEqual(height);
+        }
+        const assign = dialog
+          .getByRole('listitem')
+          .filter({ hasText: 'Cuadrilla Norte' })
+          .getByRole('button', { name: 'Asignar' });
+        for (
+          let tab = 0;
+          tab < 5 && !(await assign.evaluate((node) => node === document.activeElement));
+          tab++
+        ) {
+          await page.keyboard.press('Tab');
+        }
+        await expect(assign).toBeFocused();
+        await close.first().press('Enter');
+        await expect(dialog).toHaveCount(0);
+        await expect(open).toBeFocused();
+        await open.press('Enter');
+        await close.last().click();
+        await expect(dialog).toHaveCount(0);
+        await expect(open).toBeFocused();
+      }
+    } finally {
+      await inspectSetup((db) =>
+        deleteDoc(doc(db, 'users', primaryUid, 'crews', 'crew-wrap-fixture')),
+      );
+    }
+  });
+
+  test('muestra la cuadrilla ya asignada completa a 320 y 390 px', async ({ page }, testInfo) => {
+    const label = 'ElectroinfraestructurasExtraordinariamenteLargas Norte';
+    const member = 'MontajesElectromecánicosExtraordinariamenteLargos';
+    const assignmentPath = `users/${primaryUid}/projects/project-navigation/assignments/crew_wrap-fixture`;
+    await inspectSetup((db) =>
+      setDoc(doc(db, assignmentPath), {
+        id: 'crew_wrap-fixture',
+        resourceType: 'crew',
+        resourceId: 'wrap-fixture',
+        label,
+        color: 'blue',
+        members: [{ id: 'member-demo-ana', name: member }],
+        assignedAt: '2026-10-14T10:00:00Z',
+      }),
+    );
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await login(page);
+      await page.goto('/projects/project-navigation');
+      const section = page.getByRole('region', { name: 'Equipo asignado' });
+      const row = section
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('heading', { name: label }) });
+      const remove = row.getByRole('button', { name: `Quitar asignación de ${label}` });
+      await expect(row.getByText('Cuadrilla · 1 integrante', { exact: true })).toBeVisible();
+      await expect(row.getByText(member, { exact: true })).toBeVisible();
+      for (const [width, height] of [
+        [320, 568],
+        [390, 844],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await section.getByRole('button', { name: 'Asignar equipo' }).focus();
+        await page.keyboard.press('Tab');
+        await expect(remove).toBeFocused();
+        await section.screenshot({
+          path: testInfo.outputPath(`cuadrilla-asignada-${width}.png`),
+          animations: 'disabled',
+        });
+        const layout = await row.evaluate((card) => {
+          const button = card.querySelector('button')!.getBoundingClientRect();
+          const bounds = card.getBoundingClientRect();
+          const textFits = (element: Element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const box = element.getBoundingClientRect();
+            return [...range.getClientRects()]
+              .filter((rect) => rect.width > 0)
+              .every(
+                (rect) =>
+                  rect.left >= box.left - 1 && rect.right <= Math.min(box.right + 1, button.left),
+              );
+          };
+          return {
+            name: textFits(card.querySelector('h3')!),
+            counter: textFits(card.querySelector('p')!),
+            member: textFits(card.querySelector('ul li')!),
+            contained:
+              bounds.left >= 0 &&
+              bounds.right <= innerWidth &&
+              card.scrollWidth <= card.clientWidth,
+            action: button.right <= bounds.right && button.width >= 32 && button.height >= 36,
+            page: document.documentElement.scrollWidth <= innerWidth,
+          };
+        });
+        expect.soft(layout, `tarjeta completa a ${width} px`).toEqual({
+          name: true,
+          counter: true,
+          member: true,
+          contained: true,
+          action: true,
+          page: true,
+        });
+      }
+    } finally {
+      await inspectSetup((db) => deleteDoc(doc(db, assignmentPath)));
+    }
+  });
+
+  test('un alta no obtiene acceso automático al recargar offline y recupera su selección al reconectar', async ({
+    context,
+    page,
+  }, testInfo) => {
+    const mail = 'setup-offline@example.test';
+    await page.setViewportSize({ width: 320, height: 568 });
+    await registerSetupAccount(page, mail);
+    await page.getByRole('button', { name: 'Empezar', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Electricidad', exact: true }).check();
+    await page.getByRole('button', { name: /^Continuar/ }).click();
+    const confirm = page.getByRole('button', { name: 'Añadir a mi catálogo' });
+    await expect(confirm).toBeEnabled();
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await context.setOffline(true);
+    await expect(confirm).toBeDisabled();
+    const setupOffline = page
+      .getByRole('status')
+      .filter({ hasText: /Puedes seguir preparando tu selección/ });
+    const genericOffline = page.getByText(
+      'Sin conexión. Puedes consultar los últimos datos guardados;',
+      { exact: false },
+    );
+    await expect(setupOffline).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('setup-qa-offline-320.png') });
+    await expect(genericOffline).toBeHidden();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(
+      page.getByRole('heading', { name: 'No se ha podido abrir el asistente' }),
+    ).toBeVisible();
+    await expect(genericOffline).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toHaveCount(0);
+    await context.setOffline(false);
+    await expect(confirm).toBeEnabled();
+    await page.getByRole('button', { name: 'Salir del asistente' }).click();
+    await expect(page.getByRole('dialog', { name: 'Salir del asistente' })).toBeVisible();
+    await page.getByRole('button', { name: 'Seguir aquí' }).click();
+    await expect(confirm).toBeEnabled();
+    await context.setOffline(true);
+    await expect(confirm).toBeDisabled();
+    await page.getByRole('button', { name: 'Salir del asistente' }).click();
+    await page.getByRole('button', { name: 'Salir sin guardar' }).click();
+    await expect(page).toHaveURL(/\/budgets$/);
+    await expect(genericOffline).toBeVisible();
+    await context.setOffline(false);
+    await page.goto('/setup?mode=manual&from=catalog');
+    await expect(confirm).toBeEnabled();
+    await context.setOffline(true);
+    await expect(setupOffline).toBeVisible();
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('vite:preloadError', { cancelable: true })),
+    );
+    await expect(genericOffline).toBeHidden();
+    await context.setOffline(false);
+    await expect(page.getByRole('button', { name: 'Actualizar', exact: true })).toBeVisible();
+    expect(
+      await inspectSetup(
+        async (db) =>
+          (
+            await getDocFromServer(doc(db, `users/${await setupAccountId(mail)}/profile/data`))
+          ).data()?.setup,
+      ),
+    ).toBeUndefined();
+  });
+
+  test('cliente viejo a cero no cambia y ofrece el banner manual', async ({
+    browser,
+  }, testInfo) => {
+    for (const [suffix, chapters] of [
+      ['empty', []],
+      [
+        'zero',
+        [
+          {
+            name: 'Electricidad',
+            items: [
+              {
+                description: 'Punto de luz sencillo con interruptor',
+                unit: 'ud',
+                price: 0,
+                cost: 0,
+              },
+            ],
+          },
+        ],
+      ],
+    ] as const) {
+      const mail = `setup-legacy-${suffix}@example.test`;
+      const response = await fetch(
+        `${authEmulatorUrl}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: mail, password, returnSecureToken: true }),
+        },
+      );
+      const { localId: uid } = (await response.json()) as { localId: string };
+      const aged = await fetch(
+        `${authEmulatorUrl}/identitytoolkit.googleapis.com/v1/projects/${project}/accounts:update`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+          body: JSON.stringify({
+            localId: uid,
+            createdAt: String(Date.parse('2026-10-01T10:00:00Z')),
+          }),
+        },
+      );
+      expect(aged.ok).toBe(true);
+      const path = `users/${uid}/catalog/main`;
+      await inspectSetup((db) =>
+        writeStoredDocument(
+          db,
+          path,
+          seedDocument('catalog', { name: 'Catálogo anterior' }, [...chapters]),
+        ),
+      );
+      const page = await browser.newPage({
+        baseURL: testInfo.project.use.baseURL,
+        viewport: { width: 1440, height: 1000 },
+        reducedMotion: 'reduce',
+      });
+      try {
+        await login(page, mail);
+        await page.goto('/setup?step=review');
+        await expect(page).toHaveURL(/\/budgets$/);
+        await page.goto('/catalog');
+        await expect(page.getByRole('heading', { name: 'Catálogo', exact: true })).toBeVisible();
+        await expect(page).toHaveURL(/\/catalog$/);
+        const banner = page.getByText('Configura tu catálogo por oficio', { exact: true });
+        await expect(banner).toBeVisible();
+        if (suffix === 'zero') {
+          await page.screenshot({ path: testInfo.outputPath('setup-catalog-banner-desktop.png') });
+          await page.getByRole('link', { name: 'Preparar catálogo' }).press('Enter');
+          await page.getByRole('checkbox', { name: 'Electricidad', exact: true }).check();
+          await page.getByRole('button', { name: /^Continuar/ }).click();
+          const confirm = page.getByRole('button', { name: 'Añadir a mi catálogo' });
+          await expect(confirm).toBeEnabled();
+          await page.getByRole('button', { name: /^Electricidad/ }).click();
+          const existing = page
+            .getByRole('listitem')
+            .filter({ hasText: 'Punto de luz sencillo con interruptor' });
+          await expect(existing).toContainText('Ya en Mi catálogo');
+          await expect(existing).toContainText(/0,00\s*€/);
+          await expect(existing.getByRole('checkbox')).toHaveCount(0);
+          await expect(
+            page.getByRole('status').filter({ hasText: '1 oficio · 4 partidas' }),
+          ).toBeVisible();
+          const newItems = page.getByRole('group', { name: 'Partidas de Electricidad' });
+          const itemChecks = await newItems.getByRole('checkbox').all();
+          expect(itemChecks).toHaveLength(4);
+          for (const item of itemChecks) await item.press('Space');
+          await expect(
+            page.getByRole('status').filter({ hasText: '1 oficio · 0 partidas' }),
+          ).toBeVisible();
+          const tally = page.getByRole('complementary').filter({ hasText: 'Tu selección' });
+          await page.screenshot({ path: testInfo.outputPath('setup-qa-matches-desktop.png') });
+          await expect(tally.getByText('Ya tienes 1 partida en Mi catálogo')).toBeVisible();
+          await expect(tally.getByText('Aquí verás las partidas que selecciones.')).toHaveCount(0);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.getByRole('button', { name: /Tu selección/ }).press('Enter');
+          await expect(tally.getByText('Ya tienes 1 partida en Mi catálogo')).toBeVisible();
+          await page.screenshot({ path: testInfo.outputPath('setup-qa-matches-390.png') });
+          await page.setViewportSize({ width: 1440, height: 1000 });
+          await expect(confirm).toBeDisabled();
+          await expect(
+            page.getByRole('status').filter({ hasText: 'Estas partidas ya están en tu catálogo.' }),
+          ).toBeVisible();
+          const readProfile = () =>
+            inspectSetup(async (db) =>
+              (await getDocFromServer(doc(db, `users/${uid}/profile/data`))).data(),
+            );
+          const profileBefore = await readProfile();
+          expect(profileBefore?.setup).toBeUndefined();
+          expect(profileBefore?.trades).toBeUndefined();
+          await confirm.press('Enter');
+          await confirm.evaluate((button: HTMLButtonElement) => button.form!.requestSubmit());
+          await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toBeVisible();
+          expect(await readProfile()).toEqual(profileBefore);
+          await expect(page.getByRole('alert')).toHaveCount(0);
+          await expect(existing).toContainText(/0,00\s*€/);
+          await itemChecks[0]!.press('Space');
+          await expect(confirm).toBeEnabled();
+          for (const item of itemChecks.slice(1)) await item.press('Space');
+          await page.getByRole('button', { name: 'Ajustar precios (opcional)' }).click();
+          await page.getByLabel('Nivel de precios de tu zona').selectOption('10');
+          await expect(existing).toContainText(/0,00\s*€/);
+          await page.screenshot({ path: testInfo.outputPath('setup-existing-price-desktop.png') });
+          await page.getByRole('link', { name: 'Editar precios en Catálogo' }).click();
+          await expect(page).toHaveURL(/\/catalog$/);
+          const price = page.getByRole('spinbutton', { name: 'PVP', exact: true });
+          const reopen = page.getByRole('link', { name: 'Preparar catálogo' });
+          const editPrice = page.getByRole('link', { name: 'Editar precios en Catálogo' });
+          await price.fill('27');
+          await waitSaved(page);
+          await reopen.click();
+          await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toBeVisible();
+          await expect(page.getByLabel('Nivel de precios de tu zona')).toHaveValue('10');
+          await page.getByRole('button', { name: /^Electricidad/ }).click();
+          await expect(existing).toContainText(/27,00\s*€/);
+          await editPrice.click();
+          await price.fill('0');
+          await waitSaved(page);
+          await reopen.click();
+          await expect(confirm).toBeEnabled();
+          await confirm.click();
+          await expect(page.getByRole('heading', { name: 'Tu catálogo está listo' })).toBeVisible();
+          await page.getByRole('link', { name: 'Ver mi catálogo' }).click();
+          await expect(banner).toHaveCount(0);
+        }
+      } finally {
+        await page.context().close();
+      }
+      await inspectSetup(async (db) => {
+        const root = (await getDocFromServer(doc(db, path))).data();
+        expect(root).toMatchObject({
+          name: 'Catálogo anterior',
+          revision: suffix === 'zero' ? 4 : 1,
+        });
+        if (suffix === 'zero') {
+          const chunks = await getDocs(collection(db, `${path}/content`));
+          const content = decodeContent(
+            chunks.docs
+              .sort((a, b) => Number(a.id) - Number(b.id))
+              .map((chunk) => chunk.data().data),
+          );
+          const items = projectCatalogParts(content).flatMap(({ concepts }) => concepts);
+          expect(
+            items.filter(
+              ({ description }) => description === 'Punto de luz sencillo con interruptor',
+            ),
+          ).toMatchObject([{ basePrice: 0, cost: 0 }]);
+          expect(
+            items.find(
+              ({ description }) => description === 'Sustitución de cuadro eléctrico de vivienda',
+            ),
+          ).toMatchObject({ basePrice: 481.8 });
+        }
+      });
+    }
+  });
+
+  test('conflicto invita a volver a revisar sin perder selección', async ({ page }, testInfo) => {
+    const mail = 'setup-conflict@example.test';
+    await registerSetupAccount(page, mail);
+    await page.getByRole('button', { name: 'Empezar', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Electricidad', exact: true }).check();
+    await page.getByRole('button', { name: /^Continuar/ }).click();
+    const confirm = page.getByRole('button', { name: 'Añadir a mi catálogo' });
+    await expect(confirm).toBeEnabled();
+    const include = page.getByRole('switch', { name: 'Incluir Electricidad' });
+    await include.press('Space');
+    await expect(include).not.toBeChecked();
+    await expect(confirm).toBeDisabled();
+    await expect(
+      page.getByText('Incluye al menos una partida antes de añadir la lista.'),
+    ).toBeVisible();
+    await include.press('Space');
+    await expect(include).toBeChecked();
+    await expect(confirm).toBeEnabled();
+    const uid = await setupAccountId(mail);
+    await inspectSetup((db) =>
+      setDoc(doc(db, `users/${uid}/catalog/main`), { revision: 2 }, { merge: true }),
+    );
+    await confirm.click();
+    await expect(page.getByRole('alert')).toContainText('Revisar el catálogo actualizado');
+    await expect(confirm).toBeDisabled();
+    await page.screenshot({ path: testInfo.outputPath('setup-conflict-desktop.png') });
+    await page.getByRole('button', { name: 'Revisar el catálogo actualizado' }).click();
+    await expect(confirm).toBeEnabled();
+    await expect(
+      page.getByRole('status').filter({ hasText: '1 oficio · 5 partidas' }),
+    ).toBeVisible();
+    await confirm.click();
+    await expect(page.getByRole('heading', { name: 'Tu catálogo está listo' })).toBeVisible();
+  });
+
+  test('omitir y abrir en Catálogo/Ayuda; mismo UID en nuevo contexto no repite', async ({
+    browser,
+    page,
+  }, testInfo) => {
+    const mail = 'setup-skip@example.test';
+    await registerSetupAccount(page, mail);
+    await page.getByRole('button', { name: 'Empezar sin precios' }).click();
+    await expect(page.getByRole('heading', { name: 'Puedes empezar sin precios' })).toBeVisible();
+    const uid = await setupAccountId(mail);
+    expect(
+      await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid)),
+    ).toBeNull();
+    await page.getByRole('link', { name: 'Ver mi catálogo' }).click();
+    await expect(page).toHaveURL(/\/catalog$/);
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid))).toBe(
+      'true',
+    );
+    await expect(page.locator('[data-app-tour]')).toHaveCount(0);
+    await inspectSetup(async (db) => {
+      const [profile, catalog] = await Promise.all([
+        getDocFromServer(doc(db, `users/${uid}/profile/data`)),
+        getDocFromServer(doc(db, `users/${uid}/catalog/main`)),
+      ]);
+      expect(profile.data()?.setup).toEqual({ status: 'skipped' });
+      expect(catalog.data()?.revision).toBe(1);
+      const chunks = await getDocs(collection(db, `users/${uid}/catalog/main/content`));
+      expect(decodeContent(chunks.docs.map((chunk) => chunk.data().data)).tree).toEqual([]);
+    });
+    await page.goto('/help');
+    const tour = page.getByRole('dialog', { name: 'Guía interactiva de Budgenerator' });
+    const next = tour.getByRole('button', { name: 'Siguiente' });
+    await page.getByRole('button', { name: 'Ver guía interactiva' }).press('Enter');
+    await expect(tour).toContainText('Paso 1 de 6');
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/profile\/solicitudes$/);
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/catalog$/);
+    await expect(tour.getByRole('heading')).toHaveText('Construye con tu catálogo');
+    await tour.getByRole('button', { name: 'Omitir guía' }).press('Enter');
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid))).toBe(
+      'true',
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.getByText('Configura tu catálogo por oficio')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Importar BC3' })).toBeVisible();
+    await page.getByRole('button', { name: 'Importar por categoría' }).press('Enter');
+    const importer = page.getByRole('dialog', { name: 'Importar por categoría' });
+    const starter = importer.getByRole('link', { name: 'Catálogo base por oficio' });
+    await starter.focus();
+    expect(await starter.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.screenshot({ path: testInfo.outputPath('setup-importer-390.png') });
+    await starter.press('Enter');
+    await expect(page).toHaveURL(/\/setup\?mode=manual&from=catalog$/);
+    await page.getByRole('checkbox', { name: 'Electricidad', exact: true }).check();
+    await page.getByRole('button', { name: /^Continuar/ }).click();
+    await expect(page.getByRole('button', { name: 'Añadir a mi catálogo' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Salir del asistente' }).click();
+    await page.getByRole('button', { name: 'Salir sin guardar' }).press('Enter');
+    await expect(page).toHaveURL(/\/catalog$/);
+    await page.goto('/help');
+    await page.getByRole('link', { name: 'Catálogo base por oficio' }).press('Enter');
+    await expect(page).toHaveURL(/\/setup\?mode=manual&from=help$/);
+    await expect(page.getByRole('heading', { name: 'Tu catálogo base' })).toBeFocused();
+    await page.getByRole('button', { name: 'Salir del asistente' }).click();
+    await page.getByRole('button', { name: 'Salir sin guardar' }).press('Enter');
+    await expect(page).toHaveURL(/\/help$/);
+    await expect(page.locator('[data-app-tour]')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Ayuda y guía' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Catálogo base por oficio' })).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('setup-help-390.png'),
+      animations: 'disabled',
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const second = await browser.newPage({ baseURL: testInfo.project.use.baseURL });
+    try {
+      await login(second, mail);
+      await second.goto('/setup');
+      await expect(second).toHaveURL(/\/budgets$/);
+      await expect(second.locator('[data-app-tour]')).toHaveCount(0);
+      await second.goto('/setup?mode=manual&from=catalog');
+      await expect(second.getByRole('heading', { name: '¿Qué trabajos haces?' })).toBeVisible();
+      await expect(second.getByRole('button', { name: 'Empezar sin precios' })).toHaveCount(0);
+    } finally {
+      await second.context().close();
+    }
+
+    await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).click();
+    await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).last().click();
+    await expect(page).toHaveURL(/\/login/);
+    await login(page);
+    await expect(page.locator('[data-app-tour]')).toHaveCount(0);
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid))).toBe(
+      'true',
+    );
+    await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).click();
+    await page.getByRole('button', { name: 'Cerrar sesión', exact: true }).last().click();
+    await expect(page).toHaveURL(/\/login/);
+    await login(page, mail);
+    await expect(tour).toContainText('Paso 1 de 5');
+    expect(
+      await page.evaluate((key) => sessionStorage.getItem(key), afterSetupKey(uid)),
+    ).toBeNull();
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/profile\/solicitudes$/);
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/templates$/);
+    await next.press('Enter');
+    await expect(tour.getByRole('heading')).toHaveText('Tu empresa aparece en cada presupuesto');
+    await tour.getByRole('button', { name: 'Omitir guía' }).press('Enter');
+    await page.goto('/budgets');
+    await expect(tour).toHaveCount(0);
+  });
+});
+
+test('BG-015 off no expone la ruta aunque se pida el modo manual', async ({ page }) => {
+  test.skip(process.env.VITE_STARTER_RELEASE_MODE === 'demo', 'La edición demo sí admite la ruta.');
+  await login(page);
+  await page.goto('/catalog');
+  await expect(page.getByRole('button', { name: 'Importar BC3' })).toBeVisible();
+  await expect(page.getByText('Configura tu catálogo por oficio')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Importar por categoría' }).click();
+  await expect(page.getByRole('link', { name: 'Catálogo base por oficio' })).toHaveCount(0);
+  await page.goto('/help');
+  await expect(page.getByRole('button', { name: 'Ver guía interactiva' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Catálogo base por oficio' })).toHaveCount(0);
+  await page.goto('/setup?mode=manual&from=catalog');
+  await expect(page).toHaveURL(/\/budgets$/);
+  await expect(page.getByRole('heading', { name: 'Presupuestos', exact: true })).toBeVisible();
+});
+
+test('Mi empresa cancels or confirms legacy draft recovery and saves only a later edit', async ({
+  page,
+}) => {
+  const mail = 'legacy-draft@example.test';
+  const response = await fetch(
+    `${authEmulatorUrl}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: mail, password, returnSecureToken: true }),
+    },
+  );
+  const { localId: uid } = (await response.json()) as { localId: string };
+  expect(uid).toBeTruthy();
+  const aged = await fetch(
+    `${authEmulatorUrl}/identitytoolkit.googleapis.com/v1/projects/${project}/accounts:update`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
+      body: JSON.stringify({ localId: uid, createdAt: String(Date.parse('2026-10-01T10:00:00Z')) }),
+    },
+  );
+  expect(aged.ok).toBe(true);
+  const env = await initializeTestEnvironment({
+    projectId: project,
+    firestore: {
+      host: firestoreEmulator.hostname,
+      port: Number(firestoreEmulator.port || 8280),
+    },
+  });
+  const saved = {
+    name: 'Empresa guardada',
+    phone: '123456789',
+    address: 'Dirección guardada',
+    email: 'contacto-empresa@example.test',
+  };
+  try {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', uid, 'profile', 'data'), saved);
+      await writeStoredDocument(db, `users/${uid}/catalog/main`, seededPrimaryCatalog());
+    });
+    const ref = doc(env.authenticatedContext(uid).firestore(), 'users', uid, 'profile', 'data');
+    const readProfile = async () => (await getDocFromServer(ref)).data();
+    await login(page, mail);
+    await page.goto('/profile');
+    await expect(page).toHaveURL(/\/profile$/);
+    const name = page.locator('#companyName');
+    const phone = page.locator('#phone');
+    const discard = page.getByRole('button', {
+      name: 'Descartar borrador y cargar el perfil guardado',
+      exact: true,
+    });
+    await expect(name).toHaveValue(saved.name);
+    await expect(discard).toHaveCount(0);
+    await page.evaluate(
+      async ({ key, profile }) => {
+        await new Promise<void>((resolve, reject) => {
+          const request = indexedDB.open('budgenerator-offline-state', 1);
+          request.onerror = () => reject(request.error);
+          request.onupgradeneeded = () =>
+            request.result.createObjectStore('entries', { keyPath: 'key' });
+          request.onsuccess = () => {
+            const db = request.result;
+            const transaction = db.transaction('entries', 'readwrite');
+            transaction
+              .objectStore('entries')
+              .put({ key, value: { profile, loaded: true, dirty: true }, savedAt: Date.now() });
+            transaction.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            transaction.onerror = () => {
+              db.close();
+              reject(transaction.error);
+            };
+          };
+        });
+      },
+      {
+        key: `session:${uid}:profile`,
+        profile: { ...saved, name: 'Nombre del borrador', phone: '555555555' },
+      },
+    );
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(phone).toHaveValue('555555555');
+    await expect(discard).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await discard.click();
+    const dialog = page.getByRole('dialog', { name: 'Descartar borrador anterior' });
+    await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(discard).toBeFocused();
+    await expect(name).toHaveValue('Nombre del borrador');
+    expect(await readProfile()).toEqual(saved);
+
+    await page.goto('/estimator');
+    const recoveryLink = page.getByRole('link', { name: 'Mi empresa', exact: true });
+    await expect(recoveryLink).toHaveAttribute('href', '/profile?volver=/estimator');
+    await expect(
+      page.getByRole('button', { name: 'Guardar dirección', exact: true }),
+    ).toBeDisabled();
+    await page.goto('/profile');
+    await expect(phone).toHaveValue('555555555');
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await discard.click();
+    await dialog.getByRole('button', { name: 'Descartar borrador', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(discard).toHaveCount(0);
+    await expect(name).toHaveValue(saved.name);
+    await expect(name).toBeFocused();
+    await expect(phone).toHaveValue(saved.phone);
+    expect(await readProfile()).toEqual(saved);
+
+    await name.fill('Edición posterior');
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(page).toHaveURL(/\/budgets$/);
+    expect(await readProfile()).toEqual({ ...saved, name: 'Edición posterior' });
+  } finally {
+    await env.cleanup();
+  }
+});
+
 /** Waits for the debounced write queue to start and finish (the indicator has no text). */
 async function waitSaved(page: Page) {
   await page.waitForTimeout(900);
@@ -957,6 +2211,10 @@ test('places budgets first in desktop and mobile navigation', async ({ page }) =
 });
 
 test('new registrations include the budget-core tour and allow replay', async ({ page }) => {
+  test.skip(
+    process.env.VITE_STARTER_RELEASE_MODE === 'demo',
+    'El alta demo usa el asistente BG-015.',
+  );
   await page.goto('/login');
   await page.getByRole('button', { name: '¿No tienes cuenta? Regístrate' }).click();
   await page.getByLabel('Email', { exact: true }).fill('new-account-tour@example.test');
@@ -1809,6 +3067,281 @@ test('single catalog initializes automatically and search is accent insensitive 
   );
 });
 
+test('legacy price review cancels or confirms BC3 and public link separately', async ({
+  page,
+  context,
+}) => {
+  const document = fakeBudget('Cliente sintético', 'Obra sintética', 12.5, '88');
+  const item = document.concepts[document.tree[0]!.children[0]!.conceptId]!;
+  delete item.priceLabels;
+  delete item.priceEvidence;
+  delete item.cost;
+  item.prices = ['12.500'];
+  const path = `users/${primaryUid}/budgets/legacy-price-review`;
+  const env = await initializeTestEnvironment({
+    projectId: project,
+    firestore: { host: firestoreEmulator.hostname, port: Number(firestoreEmulator.port) },
+  });
+  const shares = async () => {
+    let rows: Awaited<ReturnType<typeof getDocs>>['docs'] = [];
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      rows = (
+        await getDocs(
+          query(
+            collection(ctx.firestore(), 'sharedBudgets'),
+            where('budget.id', '==', 'legacy-price-review'),
+          ),
+        )
+      ).docs;
+    });
+    return rows;
+  };
+  try {
+    await env.withSecurityRulesDisabled((ctx) =>
+      writeStoredDocument(ctx.firestore(), path, document, { number: 88 }),
+    );
+    await login(page);
+    await page.goto('/budget/legacy-price-review');
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    const exportButton = page.getByRole('button', { name: 'Exportar BC3', exact: true });
+    const shareButton = page.getByRole('button', { name: 'Crear enlace público', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Revisar precios de venta' });
+    const checkbox = dialog.getByRole('checkbox', { name: /He comprobado/ });
+    await exportButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByText('12.500 EUR / m2')).toBeVisible();
+    await expect(dialog.getByText('Preparación y acabado de paredes')).toBeVisible();
+    await expect(checkbox).not.toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Confirmar y preparar BC3' })).toBeDisabled();
+    await dialog.screenshot({
+      path: 'docs/testing-evidence/bg018-pvp-bc3-desktop.png',
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    await expect(exportButton).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    expect(downloads).toBe(0);
+    expect(await shares()).toHaveLength(0);
+
+    await exportButton.click();
+    await checkbox.check();
+    await dialog.getByRole('button', { name: 'Confirmar y preparar BC3' }).click();
+    expect(downloads).toBe(0);
+    const warning = page.getByRole('dialog', { name: 'Antes de exportar' });
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      warning.getByRole('button', { name: 'Descargar' }).click(),
+    ]);
+    expect(readFileSync((await download.path())!, 'latin1')).toContain('12.500\\|');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shareButton.click();
+    await expect(checkbox).not.toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Confirmar y crear enlace' })).toBeDisabled();
+    await dialog.screenshot({
+      path: 'docs/testing-evidence/bg018-pvp-enlace-mobile.png',
+      animations: 'disabled',
+    });
+    await dialog.getByRole('button', { name: 'Cancelar' }).click();
+    expect(await shares()).toHaveLength(0);
+
+    // Let Firebase verify the session, but edit the same document before it can return.
+    let lookupStarted = false;
+    let releaseLookup!: () => void;
+    let finishLookup!: () => void;
+    const holdLookup = new Promise<void>((resolve) => {
+      releaseLookup = resolve;
+    });
+    const lookupFinished = new Promise<void>((resolve) => {
+      finishLookup = resolve;
+    });
+    const lookup = (url: URL) => url.pathname.endsWith('/accounts:lookup');
+    await page.route(lookup, async (route) => {
+      lookupStarted = true;
+      await holdLookup;
+      await route.continue().finally(finishLookup);
+    });
+    try {
+      await shareButton.click();
+      await checkbox.check();
+      await dialog.getByRole('button', { name: 'Confirmar y crear enlace' }).click();
+      await expect.poll(() => lookupStarted).toBe(true);
+      const client = page.getByLabel('Nombre del cliente', { exact: true });
+      await client.fill('Cliente editado durante la revisión');
+      await client.blur();
+    } finally {
+      releaseLookup();
+      if (lookupStarted) await lookupFinished;
+      await page.unroute(lookup);
+    }
+    await expect(
+      page.getByRole('alert').filter({ hasText: /documento o la sesión ha cambiado/i }),
+    ).toBeVisible();
+    expect(await shares()).toHaveLength(0);
+
+    await context.grantPermissions(['clipboard-write']);
+    await shareButton.click();
+    await checkbox.check();
+    await dialog.getByRole('button', { name: 'Confirmar y crear enlace' }).click();
+    await expect(page.getByRole('link', { name: 'Abrir enlace' })).toBeVisible();
+    const [shared] = await shares();
+    const content = JSON.parse(shared!.data().content);
+    expect(content.concepts[item.id].prices).toEqual(['12.5']);
+    expect(content.concepts[item.id]).not.toHaveProperty('priceEvidence');
+    expect(downloads).toBe(1);
+  } finally {
+    const shared = await shares();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `${path}/content/0`));
+      await deleteDoc(doc(ctx.firestore(), path));
+      await Promise.all(
+        shared.map((snap) => deleteDoc(doc(ctx.firestore(), 'sharedBudgets', snap.id))),
+      );
+    });
+    await env.cleanup();
+  }
+});
+
+test('legacy price review advances only through presented blocks and hides blocked amounts', async ({
+  page,
+}) => {
+  const document = seedDocument(
+    'budget',
+    { clientName: 'Cliente sintético', address: 'Obra de comprobación' },
+    [
+      {
+        name: 'Acabados',
+        items: Array.from({ length: 11 }, (_, i) => ({
+          description: `Partida de revisión ${i + 1}`,
+          unit: 'ud',
+          quantity: 1,
+          price: i + 1,
+        })),
+      },
+    ],
+  );
+  const items = Object.values(document.concepts).filter(({ prices }) => prices.length);
+  for (const item of items) delete item.priceEvidence;
+  const base = `users/${primaryUid}/budgets/legacy-blocks`;
+  const env = await initializeTestEnvironment({
+    projectId: project,
+    firestore: { host: firestoreEmulator.hostname, port: Number(firestoreEmulator.port) },
+  });
+  const clean = () =>
+    env.withSecurityRulesDisabled(async (ctx) => {
+      await deleteDoc(doc(ctx.firestore(), `${base}/content/0`));
+      await deleteDoc(doc(ctx.firestore(), base));
+    });
+  try {
+    await env.withSecurityRulesDisabled((ctx) =>
+      writeStoredDocument(ctx.firestore(), base, document, { number: 89 }),
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page);
+    await page.goto('/budget/legacy-blocks');
+    const exportButton = page.getByRole('button', { name: 'Exportar BC3', exact: true });
+    const shareButton = page.getByRole('button', { name: 'Crear enlace público', exact: true });
+    let downloads = 0;
+    page.on('download', () => downloads++);
+    const dialog = page.getByRole('dialog', { name: 'Revisar precios de venta' });
+    for (const [trigger, confirmLabel] of [
+      [exportButton, 'Confirmar y preparar BC3'],
+      [shareButton, 'Confirmar y crear enlace'],
+    ] as const) {
+      await trigger.click();
+      await expect(dialog.getByText('Partida de revisión 11', { exact: true })).toHaveCount(0);
+      const next = dialog.getByRole('button', { name: 'Continuar revisión' });
+      await next.scrollIntoViewIfNeeded();
+      await expect(next).toBeInViewport();
+      await expect(next).toBeDisabled();
+      if (trigger === exportButton)
+        await page.screenshot({
+          path: 'docs/testing-evidence/bg018-pvp-bloques-mobile.png',
+          animations: 'disabled',
+        });
+      await dialog.getByRole('checkbox').check();
+      await next.click();
+      await expect(dialog.getByText('Partida de revisión 11', { exact: true })).toBeVisible();
+      await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+      await expect(dialog.getByRole('button', { name: confirmLabel })).toBeDisabled();
+      await dialog.getByRole('button', { name: 'Cancelar' }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    expect(downloads).toBe(0);
+    await expect(page.getByRole('link', { name: 'Abrir enlace' })).toHaveCount(0);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const shares = await getDocs(
+        query(
+          collection(ctx.firestore(), 'sharedBudgets'),
+          where('budget.id', '==', 'legacy-blocks'),
+        ),
+      );
+      expect(shares.empty).toBe(true);
+    });
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    items[0]!.prices = ['987654.32', '12.5'];
+    await env.withSecurityRulesDisabled((ctx) =>
+      writeStoredDocument(ctx.firestore(), base, document, { number: 89 }),
+    );
+    await page.reload();
+    await exportButton.click();
+    await expect(dialog.getByRole('alert')).toContainText(
+      'Edita el PVP o reimporta el archivo original',
+    );
+    await expect(dialog).not.toContainText('987654');
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /Confirmar/ })).toHaveCount(0);
+    await dialog.screenshot({
+      path: 'docs/testing-evidence/bg018-pvp-bloqueado.png',
+      animations: 'disabled',
+    });
+  } finally {
+    await clean();
+    await env.cleanup();
+  }
+});
+
+test('catalog picker explains why a legacy price needs confirmation before copying', async ({
+  page,
+}) => {
+  const { historicalMerge } = JSON.parse(
+    readFileSync('tests/fixtures/bc3/legacy-price-review.json', 'utf8'),
+  ) as { historicalMerge: ConstructionDocument };
+  historicalMerge.concepts[historicalMerge.tree[0]!.conceptId]!.summary = 'Pintura';
+  const env = await initializeTestEnvironment({
+    projectId: project,
+    firestore: { host: firestoreEmulator.hostname, port: Number(firestoreEmulator.port) },
+  });
+  try {
+    await env.withSecurityRulesDisabled((ctx) =>
+      writeStoredDocument(ctx.firestore(), `users/${primaryUid}/catalog/main`, historicalMerge),
+    );
+    await login(page);
+    await page.goto('/budget/demo-cocina');
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.getByRole('button', { name: 'Aplicar tarifa del catálogo', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Buscar en el catálogo', exact: true });
+      await dialog.locator('.catalog-picker-result').filter({ hasText: 'Partida' }).click();
+      const alert = dialog.getByRole('alert');
+      await expect(alert).toContainText('Revisa el precio o reimporta el archivo original');
+      await expect(alert).not.toContainText('987654');
+      await expect(
+        page.getByLabel(width === 1440 ? 'Descripción' : 'Descripción de la partida', {
+          exact: true,
+        }),
+      ).toHaveValue('Preparación y acabado de paredes');
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+    }
+  } finally {
+    await restorePrimaryCatalog();
+    await env.cleanup();
+  }
+});
+
 test('catalog picker searches across chapters and preserves existing measurements', async ({
   page,
 }) => {
@@ -2158,7 +3691,7 @@ test('a missing boot bundle exposes recovery instead of leaving an endless spinn
 
 test('budget acceptance and supplements keep a distinct, traceable project summary', async ({
   page,
-}) => {
+}, testInfo) => {
   await login(page);
 
   await page.goto('/budget/demo-estudio');
@@ -2177,6 +3710,13 @@ test('budget acceptance and supplements keep a distinct, traceable project summa
   await dialog.getByRole('button', { name: 'Marcar como aceptado', exact: true }).click();
   await page.getByRole('button', { name: 'Convertir en proyecto', exact: true }).click();
   dialog = page.getByRole('dialog', { name: '¿Convertir en proyecto?', exact: true });
+  await expect(dialog).toBeVisible();
+  await page.screenshot({
+    path: testInfo.outputPath('qa-3ba-conversion.png'),
+    animations: 'disabled',
+  });
+  await expect(dialog).toContainText('conservará su plaza');
+  await expect(dialog).not.toContainText('liberará una plaza');
   await dialog.getByRole('button', { name: 'Convertir en proyecto', exact: true }).click();
 
   await expect(page).toHaveURL(/\/projects\/.+$/);
@@ -2520,6 +4060,41 @@ test('keeps cached views visible offline and toasts when a roster edit cannot be
     });
   });
   await restore.cleanup();
+});
+
+test('closes the weekly resource filter with Escape and keeps the selected resources', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await login(page);
+  await page.goto('/team');
+
+  const resourceFilter = page.getByTestId('weekly-resource-filter');
+  const trigger = resourceFilter.locator('summary').filter({ hasText: 'Filtrar equipo' });
+  const member = resourceFilter.getByRole('checkbox', { name: 'Mostrar asignaciones de Ana Demo' });
+  await trigger.press('Enter');
+  await expect(member).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(member).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(member).toBeChecked();
+
+  await page.keyboard.press('Escape');
+  await expect(member).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(member).toBeVisible();
+  await expect(member).toBeChecked();
+
+  const previousWeek = page.getByRole('button', { name: 'Semana anterior' });
+  await previousWeek.focus();
+  await page.keyboard.press('Escape');
+  await expect(previousWeek).toBeFocused();
+  await expect(member).toBeVisible();
+
+  await page.getByRole('heading', { name: 'Equipo', exact: true }).click();
+  await expect(member).toBeHidden();
 });
 
 test('plans project teams by week and saves person changes only for the selected day', async ({
@@ -3361,7 +4936,7 @@ test('imports and exports BC3 in catalog, budgets and templates without a separa
   page,
 }) => {
   const exportFile = async (button: ReturnType<Page['getByRole']>) => {
-    const downloadPromise = page.waitForEvent('download');
+    const downloadPromise = page.waitForEvent('download', { timeout: 5000 });
     await button.click();
     const warnings = page.getByRole('dialog', { name: 'Antes de exportar' });
     if (await warnings.isVisible().catch(() => false))
@@ -3370,7 +4945,10 @@ test('imports and exports BC3 in catalog, budgets and templates without a separa
     expect(download.suggestedFilename()).toMatch(/\.bc3$/);
     return readFile((await download.path())!, 'latin1');
   };
-  const chooseFile = async (dialogName: string, file: string) => {
+  const chooseFile = async (
+    dialogName: string,
+    file: string | { name: string; mimeType: string; buffer: Buffer },
+  ) => {
     const dialog = page.getByRole('dialog', { name: dialogName });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Archivo FIEBDC-3 (.bc3)').setInputFiles(file);
@@ -3385,6 +4963,21 @@ test('imports and exports BC3 in catalog, budgets and templates without a separa
   await page.getByRole('button', { name: 'Importar BC3', exact: true }).click();
   let dialog = await chooseFile('Importar presupuesto BC3', 'tests/fixtures/bc3/certificacion.bc3');
   await expect(dialog.getByRole('alert')).toContainText('certificación');
+  await expect(dialog.getByRole('button', { name: 'Crear presupuesto' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await expect(page).toHaveURL(/\/budgets$/);
+
+  await page.getByRole('button', { name: 'Importar BC3', exact: true }).click();
+  const ambiguous = readFileSync('tests/fixtures/bc3/mediciones-ocurrencias.bc3', 'latin1').replace(
+    '~M|CAP#\\P|1\\1\\1\\|',
+    '~M|CAP#\\P||',
+  );
+  dialog = await chooseFile('Importar presupuesto BC3', {
+    name: 'mediciones-ambiguas.bc3',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(ambiguous, 'latin1'),
+  });
+  await expect(dialog.getByRole('alert')).toContainText('no indica posición');
   await expect(dialog.getByRole('button', { name: 'Crear presupuesto' })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(page).toHaveURL(/\/budgets$/);
@@ -3420,10 +5013,16 @@ test('imports and exports BC3 in catalog, budgets and templates without a separa
   // Catalog: merge a price base and export the account catalog.
   await page.goto('/catalog');
   await page.getByRole('button', { name: 'Importar BC3', exact: true }).click();
-  dialog = await chooseFile(
-    'Importar base de precios BC3',
-    'examples/bc3/base-precios-reformas.bc3',
+  // Use explicit compatible precision here; the codec suite covers a blank first ~K field.
+  const compatibleBase = readFileSync('examples/bc3/base-precios-reformas.bc3', 'latin1').replace(
+    /^~K\|[^\r\n]*/m,
+    '~K|2\\2\\2\\3\\2\\2\\2\\2\\EUR\\|0\\0\\0\\0\\21\\|',
   );
+  dialog = await chooseFile('Importar base de precios BC3', {
+    name: 'base-precios-reformas.bc3',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from(compatibleBase, 'latin1'),
+  });
   await expect(dialog).toContainText('Base de precios');
   await dialog.getByRole('button', { name: 'Añadir al catálogo' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'desde el archivo BC3' })).toContainText(
@@ -3434,6 +5033,7 @@ test('imports and exports BC3 in catalog, budgets and templates without a separa
   ).toBeVisible();
   const catalogText = await exportFile(page.getByRole('button', { name: 'Exportar BC3' }));
   expect(catalogText).toContain('|1|');
+  expect(catalogText).not.toContain('COSTE');
   expect(catalogText).toContain('~D|E01DEM||MO002\\1\\0.40\\\\MO001\\1\\0.10\\\\%MA\\1\\1\\MO\\|');
 
   // Template: import a work as template and export it again.

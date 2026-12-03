@@ -1,9 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import {
+  isStarterDemoEnvironment,
+  resolveStarterDemoEdition,
+} from '@bg/domain/catalog/starter/releaseEnvironment';
+import {
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
   ReCaptchaV3Provider,
 } from 'firebase/app-check';
+import {
+  invalidDemoEmulatorEndpoint,
+  resolveWebFirebaseEmulatorEndpoints,
+} from './emulatorEndpoints';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -15,6 +23,31 @@ const firebaseConfig = {
 };
 
 export const useFirebaseEmulators = import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true';
+export const webFirebaseEmulatorEndpoints = resolveWebFirebaseEmulatorEndpoints({
+  VITE_FIREBASE_AUTH_EMULATOR_URL: import.meta.env.VITE_FIREBASE_AUTH_EMULATOR_URL,
+  VITE_FIREBASE_FIRESTORE_EMULATOR_HOST: import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST,
+  VITE_FIREBASE_FIRESTORE_EMULATOR_PORT: import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT,
+  VITE_FIREBASE_FUNCTIONS_EMULATOR_PORT: import.meta.env.VITE_FIREBASE_FUNCTIONS_EMULATOR_PORT,
+});
+
+if (
+  resolveStarterDemoEdition(
+    import.meta.env.VITE_STARTER_RELEASE_MODE,
+    import.meta.env.VITE_STARTER_DEMO_EDITION,
+  )
+) {
+  if (
+    !isStarterDemoEnvironment({
+      projectId: firebaseConfig.projectId,
+      usesEmulators: useFirebaseEmulators,
+    })
+  )
+    throw new Error(
+      'BG-015: La edición demo requiere un proyecto demo-* y los emuladores activos.',
+    );
+  const invalid = invalidDemoEmulatorEndpoint(webFirebaseEmulatorEndpoints);
+  if (invalid) throw new Error(`BG-015: Endpoint de emulador demo inválido: ${invalid}.`);
+}
 
 if (useFirebaseEmulators && !firebaseConfig.projectId?.startsWith('demo-'))
   throw new Error('Los emuladores requieren un proyecto demo- para evitar acceder a producción.');

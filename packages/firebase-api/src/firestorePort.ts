@@ -21,6 +21,32 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type DocumentData = { [field: string]: any };
 
+const FIRESTORE_ERROR_CODES = new Set([
+  'aborted',
+  'already-exists',
+  'cancelled',
+  'data-loss',
+  'deadline-exceeded',
+  'failed-precondition',
+  'internal',
+  'invalid-argument',
+  'not-found',
+  'out-of-range',
+  'permission-denied',
+  'resource-exhausted',
+  'unauthenticated',
+  'unavailable',
+  'unimplemented',
+]);
+
+/** Safe for diagnostics: neither the raw SDK message nor arbitrary codes are exposed. */
+export function firestoreErrorCode(error: unknown): string {
+  const raw = (error as { code?: unknown } | null)?.code;
+  if (typeof raw !== 'string' || !raw) return 'no-code';
+  const code = raw.replace(/^firestore\//, '');
+  return FIRESTORE_ERROR_CODES.has(code) ? code : 'sdk-unknown';
+}
+
 /** A `Firestore` instance of either SDK; the repositories only hand it back to the SDK. */
 export type FirestoreLike = object;
 
@@ -46,6 +72,7 @@ export interface QueryConstraintLike {
 
 export interface DocumentSnapshotLike {
   readonly id: string;
+  readonly metadata?: { readonly fromCache: boolean; readonly hasPendingWrites: boolean };
   exists(): this is QueryDocumentSnapshotLike;
   data(): DocumentData | undefined;
 }
@@ -58,6 +85,7 @@ export interface QueryDocumentSnapshotLike extends DocumentSnapshotLike {
 
 export interface QuerySnapshotLike {
   readonly docs: QueryDocumentSnapshotLike[];
+  readonly metadata?: { readonly fromCache: boolean; readonly hasPendingWrites: boolean };
 }
 
 export interface TransactionLike {
@@ -112,6 +140,7 @@ export interface FirestoreSdk {
   runTransaction<T>(
     database: FirestoreLike,
     updateFunction: (transaction: TransactionLike) => Promise<T>,
+    options?: { readonly maxAttempts?: number },
   ): Promise<T>;
 }
 

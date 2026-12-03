@@ -1,0 +1,8 @@
+{
+  "platforms": ["ios", "android"],
+  "apple": {
+    "modules": ["BgBudgetJournalProductModule"],
+    "podspecPath": "ios/BgBudgetJournalProduct.podspec"
+  },
+  "android": { "modules": ["bg018.productjournal.BgBudgetJournalProductModule"] }
+}

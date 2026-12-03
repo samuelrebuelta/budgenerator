@@ -30,10 +30,15 @@ jest.mock('@react-native-firebase/functions', () => ({
 }));
 jest.mock('@react-native-community/netinfo', () => ({
   __esModule: true,
-  default: { addEventListener: () => () => undefined },
+  default: { configure: jest.fn(), addEventListener: () => () => undefined },
 }));
 
-jest.mock('expo-crypto', () => ({ randomUUID: () => require('node:crypto').randomUUID() }));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => require('node:crypto').randomUUID(),
+  CryptoDigestAlgorithm: { MD5: 'MD5', SHA256: 'SHA-256' },
+  digestStringAsync: async (algorithm: string, value: string) =>
+    require('node:crypto').createHash(algorithm).update(value).digest('hex'),
+}));
 
 /* The screens run the real stores over in-memory repositories (tests/fakeRepositories.ts). */
 jest.mock('../src/platform/repositories', () => ({
@@ -73,7 +78,15 @@ jest.mock('expo-file-system', () => {
     delete() {}
     async write() {}
   }
-  return { File, Paths: { cache: {}, document: {} } };
+  return {
+    File,
+    Directory: class {
+      list() {
+        return [];
+      }
+    },
+    Paths: { cache: {}, document: {} },
+  };
 });
 jest.mock('expo-sharing', () => ({
   isAvailableAsync: jest.fn(async () => true),
@@ -111,5 +124,33 @@ jest.mock('@react-native-community/datetimepicker', () => {
     __esModule: true,
     default: Picker,
     DateTimePickerAndroid: { open: jest.fn(), dismiss: jest.fn(async () => true) },
+  };
+});
+
+/** Native image picker & manipulator for company logo selection in Profile. */
+jest.mock('expo-image-picker', () => ({
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted' })),
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+}));
+
+jest.mock('expo-image-manipulator', () => {
+  const createContext = (uri: string) => {
+    const context: Record<string, jest.Mock> = {};
+    context.resize = jest.fn(() => context);
+    context.rotate = jest.fn(() => context);
+    context.flip = jest.fn(() => context);
+    context.crop = jest.fn(() => context);
+    context.reset = jest.fn(() => context);
+    context.renderAsync = jest.fn(async () => ({
+      width: 200,
+      height: 100,
+      saveAsync: jest.fn(async () => ({ uri, width: 200, height: 100, base64: '' })),
+    }));
+    return context;
+  };
+  return {
+    SaveFormat: { JPEG: 'jpeg', PNG: 'png', WEBP: 'webp' },
+    ImageManipulator: { manipulate: jest.fn((uri: string) => createContext(uri)) },
+    manipulateAsync: jest.fn(async (uri: string) => ({ uri, width: 200, height: 100, base64: '' })),
   };
 });

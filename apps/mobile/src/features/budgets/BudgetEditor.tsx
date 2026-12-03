@@ -1,12 +1,12 @@
 import { useMemo, type ReactNode } from 'react';
-import { Pressable, SectionList, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { Alert, Pressable, SectionList, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { formatEuros, formatQuantity, unitLabel } from '@bg/domain';
 import { budgetView, type BudgetRecord } from '@bg/domain/budget/record';
 import { projectWorkItems, ROOT_CHAPTER_ID } from '@bg/domain/construction-document';
 import { t } from '@bg/domain/i18n';
-import type { Budget, BudgetTask, WorkItem } from '@bg/domain/types';
+import type { Budget, BudgetInfo, BudgetTask, WorkItem } from '@bg/domain/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import { useBudgetStore, useTemplateStore } from '../../state/stores';
 import {
@@ -22,9 +22,14 @@ import {
 } from '../../ui';
 import { BudgetActions } from './BudgetActions';
 import { BudgetInfoFields } from './BudgetInfoFields';
-import { BudgetSummaryCard } from './BudgetSummaryCard';
-import { isReadOnly, runEdit } from './editing';
+import {
+  BudgetSummaryCard,
+  OrdinaryBudgetSummaryCard,
+  type BudgetSummaryEdits,
+} from './BudgetSummaryCard';
+import { confirmDraftReplacement, isReadOnly, runEdit, useBudgetFocus } from './editing';
 import { chapterAmount, isBlankTask, itemAmount } from './model';
+import type { SheetLocation } from './protectedSheetScope';
 
 interface Section {
   key: string;
@@ -32,8 +37,13 @@ interface Section {
   data: BudgetTask[];
 }
 
-function openItem(budgetId: string, chapterId: string, itemId: string) {
-  router.push({ pathname: '/budgets/[budgetId]/item', params: { budgetId, chapterId, itemId } });
+function openItem(
+  push: ReturnType<typeof useRouter>['push'],
+  budgetId: string,
+  chapterId: string,
+  itemId: string,
+) {
+  push({ pathname: '/budgets/[budgetId]/item', params: { budgetId, chapterId, itemId } });
 }
 
 function ChapterHeader({
@@ -41,12 +51,15 @@ function ChapterHeader({
   chapter,
   budgetId,
   readOnly,
+  onOpen,
 }: {
   budget: Budget;
   chapter: WorkItem;
   budgetId: string;
   readOnly: boolean;
+  onOpen?: () => void;
 }) {
+  const router = useRouter();
   const amount = formatEuros(chapterAmount(budget, chapter.id));
   const name = chapter.name.toLocaleUpperCase('es');
   const editable = !readOnly && chapter.id !== ROOT_CHAPTER_ID;
@@ -77,11 +90,13 @@ function ChapterHeader({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Capítulo ${chapter.name}, ${amount}. Editar capítulo`}
-      onPress={() =>
-        router.push({
-          pathname: '/budgets/[budgetId]/chapter',
-          params: { budgetId, chapterId: chapter.id },
-        })
+      onPress={
+        onOpen ??
+        (() =>
+          router.push({
+            pathname: '/budgets/[budgetId]/chapter',
+            params: { budgetId, chapterId: chapter.id },
+          }))
       }
       android_ripple={{ color: systemColors.ripple }}
       style={({ pressed }) => [styles.chapter, pressed && isIOS && styles.pressed]}
@@ -98,29 +113,23 @@ function ItemRow({
   task,
   budgetId,
   last,
+  staticRow,
+  onOpen,
 }: {
   budget: Budget;
   chapterId: string;
   task: BudgetTask;
   budgetId: string;
   last: boolean;
+  staticRow?: boolean;
+  onOpen?: () => void;
 }) {
+  const router = useRouter();
   const amount = formatEuros(itemAmount(budget, task));
   const description = task.description || 'Partida sin descripción';
   const detail = `${formatQuantity(task.quantity)} ${unitLabel(task.unit)} × ${formatEuros(task.price)}`;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${description}, ${detail}, ${amount}`}
-      onPress={() => openItem(budgetId, chapterId, task.id)}
-      android_ripple={{ color: systemColors.ripple }}
-      style={({ pressed }) => [
-        styles.item,
-        last && styles.itemLast,
-        pressed && isIOS && styles.pressed,
-      ]}
-      testID={`item-${task.id}`}
-    >
+  const content = (
+    <>
       <View style={styles.itemTexts}>
         <Text numberOfLines={2} tone={task.description ? 'default' : 'muted'}>
           {description}
@@ -138,6 +147,23 @@ function ItemRow({
       >
         {amount}
       </Text>
+    </>
+  );
+  if (staticRow) return <View style={[styles.item, last && styles.itemLast]}>{content}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${description}, ${detail}, ${amount}`}
+      onPress={onOpen ?? (() => openItem(router.push, budgetId, chapterId, task.id))}
+      android_ripple={{ color: systemColors.ripple }}
+      style={({ pressed }) => [
+        styles.item,
+        last && styles.itemLast,
+        pressed && isIOS && styles.pressed,
+      ]}
+      testID={`item-${task.id}`}
+    >
+      {content}
       {isIOS ? <Icon name="chevron-right" size={14} color={colors['ink-subtle']} /> : null}
     </Pressable>
   );
@@ -146,6 +172,7 @@ function ItemRow({
 function TemplatePicker() {
   const templates = useTemplateStore((state) => state.templates);
   const startFromTemplate = useBudgetStore((state) => state.startDraftFromTemplate);
+  const captureFocus = useBudgetFocus('budget:template');
   if (!templates.length) return null;
   return (
     <View style={styles.block}>
@@ -159,7 +186,13 @@ function TemplatePicker() {
             icon="layout"
             title={template.document.business.name || 'Plantilla sin nombre'}
             subtitle={`${projectWorkItems(template.document).length} capítulos`}
-            onPress={() => startFromTemplate(template)}
+            onPress={() =>
+              confirmDraftReplacement(
+                (proof) => startFromTemplate(template, proof),
+                (message) => Alert.alert('Revisa el presupuesto', message),
+                captureFocus(),
+              )
+            }
           />
         ))}
       </ListGroup>
@@ -173,6 +206,14 @@ export interface BudgetEditorProps {
   isDraft: boolean;
   /** Notices above the client data (draft banner, conflict, accepted, converted). */
   notices?: ReactNode;
+  /** Standalone binding without the ordinary store's sheets or actions. */
+  standalone?: {
+    updateInfo?: (patch: Partial<BudgetInfo>) => void;
+    pendingInfo?: Partial<BudgetInfo>;
+    summaryEdits?: BudgetSummaryEdits;
+    openSheet?: (location: SheetLocation) => void;
+    addItem?: (chapterId: string) => void;
+  };
 }
 
 /**
@@ -181,9 +222,17 @@ export interface BudgetEditorProps {
  * data, totals and the actions. Items, chapters and the guided structure open as native sheets.
  * The keyboard never covers the focused field (`react-native-keyboard-controller`).
  */
-export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEditorProps) {
+export function BudgetEditor({
+  budgetId,
+  record,
+  isDraft,
+  notices,
+  standalone,
+}: BudgetEditorProps) {
+  const router = useRouter();
   const budget = budgetView(record);
-  const readOnly = isReadOnly(record);
+  const readOnly = standalone ? !standalone.openSheet : isReadOnly(record);
+  const openProtected = standalone?.openSheet;
   const addTask = useBudgetStore((state) => state.addTask);
   const sections = useMemo<Section[]>(
     () => budget.workItems.map((chapter) => ({ key: chapter.id, chapter, data: chapter.tasks })),
@@ -191,26 +240,33 @@ export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEdito
   );
 
   const addItem = (chapterId: string) => {
+    if (standalone) return standalone.addItem?.(chapterId);
     const itemId = runEdit(isDraft, () => addTask(chapterId));
-    if (itemId) openItem(budgetId, chapterId, itemId);
+    if (itemId) openItem(router.push, budgetId, chapterId, itemId);
   };
 
   const header = (
     <View style={styles.header}>
       {notices}
-      {isDraft && !budget.workItems.length ? <TemplatePicker /> : null}
-      {isDraft ? (
+      {!standalone && isDraft && !budget.workItems.length ? <TemplatePicker /> : null}
+      {isDraft && (!standalone || openProtected) ? (
         <Button
           label="Crear paso a paso"
           icon="check-square"
           variant="secondary"
-          onPress={() =>
-            router.push({ pathname: '/budgets/[budgetId]/structure', params: { budgetId } })
-          }
+          onPress={() => {
+            if (standalone) openProtected?.({ kind: 'structure' });
+            else router.push({ pathname: '/budgets/[budgetId]/structure', params: { budgetId } });
+          }}
           testID="budget-structure-button"
         />
       ) : null}
-      <BudgetInfoFields info={budget.info} isDraft={isDraft} readOnly={readOnly} />
+      <BudgetInfoFields
+        info={standalone?.pendingInfo ? { ...budget.info, ...standalone.pendingInfo } : budget.info}
+        isDraft={isDraft}
+        readOnly={standalone ? !standalone.updateInfo : readOnly}
+        onEdit={standalone?.updateInfo}
+      />
       <Text variant="label" weight="semibold" tone="muted" style={styles.sectionTitle}>
         {t('budget.workItems').toLocaleUpperCase('es')}
       </Text>
@@ -225,6 +281,7 @@ export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEdito
           icon="plus"
           variant="secondary"
           onPress={() => {
+            if (standalone) return openProtected?.({ kind: 'chapter' });
             if (isDraft || runEdit(false, () => true))
               router.push({ pathname: '/budgets/[budgetId]/chapter', params: { budgetId } });
           }}
@@ -232,9 +289,13 @@ export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEdito
         />
       ) : null}
       {budget.workItems.length ? (
-        <BudgetSummaryCard record={record} isDraft={isDraft} readOnly={readOnly} />
+        standalone ? (
+          <BudgetSummaryCard record={record} edits={standalone.summaryEdits} />
+        ) : (
+          <OrdinaryBudgetSummaryCard record={record} isDraft={isDraft} readOnly={readOnly} />
+        )
       ) : null}
-      {!isDraft ? <BudgetActions record={record} /> : null}
+      {!standalone && !isDraft ? <BudgetActions record={record} /> : null}
     </View>
   );
 
@@ -248,6 +309,10 @@ export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEdito
           chapter={section.chapter}
           budgetId={budgetId}
           readOnly={readOnly}
+          onOpen={
+            openProtected &&
+            (() => openProtected({ kind: 'chapter', chapterId: section.chapter.id }))
+          }
         />
       )}
       renderItem={({ item, section, index }) => (
@@ -257,6 +322,11 @@ export function BudgetEditor({ budgetId, record, isDraft, notices }: BudgetEdito
           task={item}
           budgetId={budgetId}
           last={index === section.data.length - 1 && readOnly}
+          staticRow={!!standalone && !openProtected}
+          onOpen={
+            openProtected &&
+            (() => openProtected({ kind: 'item', chapterId: section.chapter.id, itemId: item.id }))
+          }
         />
       )}
       renderSectionFooter={({ section }) =>

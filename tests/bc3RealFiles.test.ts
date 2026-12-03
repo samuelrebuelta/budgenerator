@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parseBc3, serializeBc3 } from '../src/entities/construction-document/bc3';
+import { projectWorkItems } from '../src/entities/construction-document/model';
 
 /**
  * Ficheros BC3 generados por Presto, Arquímedes y TCQ, no por nosotros: traen las manías
@@ -18,6 +19,10 @@ const missing = (name: string) => !directory || !existsSync(path(name));
 const bytes = (name: string) => new Uint8Array(readFileSync(path(name)));
 const errors = (result: ReturnType<typeof parseBc3>) =>
   result.diagnostics.filter((item) => item.severity === 'error').map((item) => item.code);
+const detailedMeasurements = (result: ReturnType<typeof parseBc3>) =>
+  projectWorkItems(result.document!)
+    .flatMap(({ tasks }) => tasks)
+    .filter(({ measured }) => measured).length;
 
 const PRESTO = 'BCEXTGREM_26_v1.bc3';
 const ARQUIMEDES = '1725-V7-CEIP_VILLIMAR.bc3';
@@ -57,7 +62,8 @@ describe('BC3 de Arquímedes: proyecto del CEIP Villimar', () => {
       // estos recuentos saldrían a cero.
       expect(result.summary.chapters).toBe(154);
       expect(result.summary.items).toBe(744);
-      expect(result.summary.measuredItems).toBe(553);
+      expect(detailedMeasurements(result)).toBe(553);
+      expect(result.summary.measuredItems).toBeGreaterThanOrEqual(553);
       expect(result.summary.composedConcepts).toBe(756);
     },
   );
@@ -82,11 +88,13 @@ describe('BC3 de TCQ: reforma del local Gervilla', () => {
     expect(result.summary).toMatchObject({
       declaredTotal: 333_046.58,
       computedTotal: 333_046.58,
-      measuredItems: 324,
     });
+    expect(detailedMeasurements(result)).toBe(324);
+    expect(result.summary.measuredItems).toBeGreaterThanOrEqual(324);
     const exported = serializeBc3(result.document!);
     const roundTrip = parseBc3(exported.bytes, { target: 'budget' });
     expect(errors(roundTrip)).toEqual([]);
     expect(roundTrip.summary.computedTotal).toBe(result.summary.computedTotal);
+    expect(roundTrip.summary.measuredItems).toBe(result.summary.measuredItems);
   });
 });

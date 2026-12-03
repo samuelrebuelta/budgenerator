@@ -28,7 +28,7 @@ Decisión de cuota de la base, sustituida por la extensión BG-009 aprobada el 1
 
 ## Modelo de avance
 
-Cada concepto del snapshot tendrá estado terminado/pendiente y fecha de cambio. El estado de partida se deriva de sus conceptos; el estado del proyecto será **Pendiente** cuando ninguno esté terminado, **En curso** cuando haya trabajo terminado e incompleto, y **Completado** cuando todos los conceptos estén terminados. No se añade estado de pago ni de facturación.
+Cada concepto del snapshot tendrá estado terminado/pendiente y fecha de cambio. El estado de partida se deriva de sus conceptos; el estado del proyecto será **Pendiente** cuando ninguno esté terminado, **En curso** cuando haya trabajo terminado e incompleto, y **Completado** cuando todos los conceptos estén terminados. Este estado describe el avance de la obra.
 
 El gráfico principal mostrará importe neto previsto terminado sobre el neto previsto total de conceptos del snapshot, excluyendo IVA y ajustes globales para evitar repartir descuentos entre trabajos. Si falta precio, hay valores no positivos o el denominador no permite ponderar todos los conceptos, se usará porcentaje por cantidad de conceptos. La interfaz debe rotularlo como avance estimado basado en el presupuesto: no mide horas, visitas ni porcentaje físico subjetivo de cada trabajo. Un proyecto sin conceptos terminables no se puede convertir.
 
@@ -55,7 +55,7 @@ La ruta `/projects` y los documentos se protegen con las mismas reglas de propie
 
 ## Fuera de alcance
 
-Planificación por calendario, asignación de trabajadores, partes de horas, compras, costes reales, pagos/facturas, mensajes al cliente, colaboración multiusuario, permisos por obra, cronogramas, porcentajes físicos manuales y fusión de varios presupuestos en un proyecto.
+Planificación por calendario, asignación de trabajadores, partes de horas, compras, costes reales, facturación, mensajes al cliente, colaboración multiusuario, permisos por obra, cronogramas, porcentajes físicos manuales y fusión de varios presupuestos en un proyecto.
 
 ## Decisiones v1 resueltas
 

@@ -16,7 +16,10 @@ const SERVER_TIME = Symbol('serverTimestamp');
  * (applied on commit), batches and the two sentinels. Enough to exercise the repositories'
  * logic without an SDK; the real SDKs run against the emulator in `test:rules`/`test:e2e`.
  */
-export function memoryFirestore() {
+export function memoryFirestore({
+  serverTime = '2026-11-14T00:00:00.000Z',
+  verifyTransactionReads = false,
+}: { serverTime?: unknown; verifyTransactionReads?: boolean } = {}) {
   const data = new Map<string, DocumentData>();
   const database = { path: '' };
   const reference = (path: string): DocumentReferenceLike & CollectionReferenceLike => ({
@@ -31,7 +34,9 @@ export function memoryFirestore() {
     return {
       id: path.split('/').at(-1)!,
       ref: reference(path),
-      exists: () => value !== undefined,
+      exists(): this is QueryDocumentSnapshotLike {
+        return value !== undefined;
+      },
       data: () => (value ? structuredClone(value) : (undefined as unknown as DocumentData)),
     };
   };
@@ -39,7 +44,7 @@ export function memoryFirestore() {
     const next: DocumentData = { ...previous };
     for (const [key, field] of Object.entries(value)) {
       if (field === DELETE) delete next[key];
-      else if (field === SERVER_TIME) next[key] = '2026-11-14T00:00:00.000Z';
+      else if (field === SERVER_TIME) next[key] = serverTime;
       else if (field && typeof field === 'object' && !Array.isArray(field))
         next[key] = resolve(field as DocumentData, {});
       else next[key] = field;
@@ -92,17 +97,31 @@ export function memoryFirestore() {
     },
     runTransaction: async <T>(_db: unknown, update: (tx: TransactionLike) => Promise<T>) => {
       const operations: (() => void)[] = [];
+      const reads = new Map<string, DocumentData | undefined>();
       const transaction: TransactionLike = {
-        get: async (ref) => snapshot(ref.path),
+        get: async (ref) => {
+          if (verifyTransactionReads && !reads.has(ref.path))
+            reads.set(ref.path, data.get(ref.path));
+          return snapshot(ref.path);
+        },
         set: (ref, value) => operations.push(() => write.set(ref, value)),
         update: (ref, value) => operations.push(() => write.update(ref, value)),
         delete: (ref) => operations.push(() => write.delete(ref)),
       };
       const result = await update(transaction);
+      if ([...reads].some(([path, previous]) => data.get(path) !== previous))
+        throw Object.assign(new Error('aborted'), { code: 'aborted' });
       operations.forEach((operation) => operation());
       return result;
     },
   } as unknown as FirestoreSdk;
 
-  return { sdk, database, data, reference };
+  return {
+    sdk,
+    database,
+    data,
+    reference,
+    isShareSessionCurrent: (_uid: string, revision: number) => revision === 0,
+    readAuthRevision: () => 0,
+  };
 }

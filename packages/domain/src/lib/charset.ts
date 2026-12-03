@@ -11,21 +11,6 @@ const DOS_TABLES: Record<'850' | '437', string> = { '850': CP850_HIGH, '437': CP
 
 export type FiebdcCharset = 'ANSI' | '850' | '437' | 'UTF-8';
 
-/** Decodes bytes in a FIEBDC character set. Throws on invalid UTF-8. */
-export function decodeBytes(bytes: Uint8Array, charset: FiebdcCharset): string {
-  if (charset === 'UTF-8') return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  if (charset === 'ANSI') return new TextDecoder('windows-1252').decode(bytes);
-  const table = DOS_TABLES[charset];
-  let text = '';
-  for (let index = 0; index < bytes.length; index += 8192) {
-    const slice = bytes.subarray(index, index + 8192);
-    text += Array.from(slice, (byte) =>
-      byte < 0x80 ? String.fromCharCode(byte) : table[byte - 0x80]!,
-    ).join('');
-  }
-  return text;
-}
-
 const WINDOWS_1252_EXTRA = new Map<number, number>([
   [0x20ac, 0x80],
   [0x201a, 0x82],
@@ -56,12 +41,73 @@ const WINDOWS_1252_EXTRA = new Map<number, number>([
   [0x0178, 0x9f],
 ]);
 
-/**
- * Encodes text as Windows-1252. Characters outside the code page become `?` and are
- * reported so the export can warn instead of silently changing text.
- */
-export function encodeWindows1252(text: string): { bytes: Uint8Array; replaced: string[] } {
-  const bytes: number[] = [];
+const ansiHigh = Array.from({ length: 128 }, (_, index) => String.fromCharCode(index + 0x80));
+for (const [codePoint, byte] of WINDOWS_1252_EXTRA)
+  ansiHigh[byte - 0x80] = String.fromCharCode(codePoint);
+const WINDOWS_1252_HIGH = ansiHigh.join('');
+
+function decodeUtf8(bytes: Uint8Array): string {
+  const invalid = () => new TypeError('Secuencia UTF-8 no válida.');
+  let index = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  let text = '';
+  let chunk = '';
+  while (index < bytes.length) {
+    const first = bytes[index++]!;
+    let codePoint = first;
+    if (first >= 0x80) {
+      let remaining: number;
+      let minimum: number;
+      if (first >= 0xc2 && first <= 0xdf) {
+        remaining = 1;
+        minimum = 0x80;
+        codePoint = first & 0x1f;
+      } else if (first >= 0xe0 && first <= 0xef) {
+        remaining = 2;
+        minimum = 0x800;
+        codePoint = first & 0x0f;
+      } else if (first >= 0xf0 && first <= 0xf4) {
+        remaining = 3;
+        minimum = 0x10000;
+        codePoint = first & 0x07;
+      } else throw invalid();
+      if (index + remaining > bytes.length) throw invalid();
+      while (remaining--) {
+        const next = bytes[index++]!;
+        if ((next & 0xc0) !== 0x80) throw invalid();
+        codePoint = (codePoint << 6) | (next & 0x3f);
+      }
+      if (
+        codePoint < minimum ||
+        codePoint > 0x10ffff ||
+        (codePoint >= 0xd800 && codePoint <= 0xdfff)
+      )
+        throw invalid();
+    }
+    chunk += String.fromCodePoint(codePoint);
+    if (chunk.length >= 8192) {
+      text += chunk;
+      chunk = '';
+    }
+  }
+  return text + chunk;
+}
+
+/** Decodes FIEBDC bytes without platform encoders. Throws on invalid UTF-8. */
+export function decodeBytes(bytes: Uint8Array, charset: FiebdcCharset): string {
+  if (charset === 'UTF-8') return decodeUtf8(bytes);
+  const table = charset === 'ANSI' ? WINDOWS_1252_HIGH : DOS_TABLES[charset];
+  let text = '';
+  for (let index = 0; index < bytes.length; index += 8192) {
+    const slice = bytes.subarray(index, index + 8192);
+    text += Array.from(slice, (byte) =>
+      byte < 0x80 ? String.fromCharCode(byte) : table[byte - 0x80]!,
+    ).join('');
+  }
+  return text;
+}
+
+/** Reports unencodable characters, optionally emitting their Windows-1252 replacements. */
+export function inspectWindows1252(text: string, emit?: (byte: number) => void): string[] {
   const replaced = new Set<string>();
   for (const character of text) {
     const codePoint = character.codePointAt(0)!;
@@ -70,8 +116,15 @@ export function encodeWindows1252(text: string): { bytes: Uint8Array; replaced: 
       (codePoint < 0x80 || (codePoint >= 0xa0 && codePoint <= 0xff) ? codePoint : undefined);
     if (byte === undefined) {
       replaced.add(character);
-      bytes.push(0x3f);
-    } else bytes.push(byte);
+      emit?.(0x3f);
+    } else emit?.(byte);
   }
-  return { bytes: new Uint8Array(bytes), replaced: [...replaced] };
+  return [...replaced];
+}
+
+/** Characters outside Windows-1252 become `?` and are reported for the export warning. */
+export function encodeWindows1252(text: string): { bytes: Uint8Array; replaced: string[] } {
+  const bytes: number[] = [];
+  const replaced = inspectWindows1252(text, (byte) => bytes.push(byte));
+  return { bytes: new Uint8Array(bytes), replaced };
 }

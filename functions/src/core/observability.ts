@@ -11,6 +11,8 @@ export type ErrorReason =
   | 'app_check_required'
   | 'email_not_verified'
   | 'recent_login_required'
+  | 'account_uid_mismatch'
+  | 'account_delete_invalid_payload'
   | 'unauthenticated'
   | 'internal';
 

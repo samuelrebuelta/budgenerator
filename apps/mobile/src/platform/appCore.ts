@@ -1,4 +1,4 @@
-import { setConnectivityPort, watchConnectivity } from '@bg/app-core/network';
+import { setConnectivityPort, setNetworkLink, watchConnectivity } from '@bg/app-core/network';
 import { configureOfflineStorage } from '@bg/app-core/offlineStateCache';
 import { netInfoConnectivity } from './connectivity';
 import { mmkvKeyValueStore } from './keyValueStore';
@@ -12,9 +12,9 @@ let installed: (() => void) | null = null;
  */
 export function installNativePlatform(): () => void {
   if (installed) return installed;
-  setConnectivityPort(netInfoConnectivity);
+  setConnectivityPort(netInfoConnectivity, setNetworkLink);
   configureOfflineStorage(mmkvKeyValueStore, { lifecycle: appStateLifecycle });
-  const stop = watchConnectivity();
+  const stop = watchConnectivity(setNetworkLink);
   installed = () => {
     stop();
     installed = null;

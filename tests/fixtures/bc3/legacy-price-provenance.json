@@ -1,0 +1,254 @@
+{
+  "singleCostCopy": {
+    "schemaVersion": 1,
+    "kind": "budget",
+    "header": {
+      "owner": "X",
+      "version": "FIEBDC-3/2020",
+      "program": "P",
+      "title": "Obra",
+      "priceLabels": ["VENTA"],
+      "charset": "ANSI",
+      "comment": "",
+      "informationType": 2
+    },
+    "settings": {
+      "currency": "EUR",
+      "decimals": {
+        "quantity": 2,
+        "yield": 3,
+        "price": 2,
+        "amount": 2
+      },
+      "percentages": {
+        "indirect": "0",
+        "general": "0",
+        "profit": "0",
+        "discount": "0",
+        "vat": "0"
+      }
+    },
+    "rootConceptId": "c1",
+    "concepts": {
+      "c1": {
+        "id": "c1",
+        "code": "R##",
+        "unit": "",
+        "summary": "Obra",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c3": {
+        "id": "c3",
+        "code": "ITEM",
+        "unit": "ud",
+        "summary": "Partida",
+        "prices": ["987654.32"],
+        "dates": [],
+        "type": "0",
+        "decomposition": [],
+        "source": {
+          "catalogConceptId": "c1"
+        }
+      }
+    },
+    "tree": [
+      {
+        "id": "n1",
+        "conceptId": "c3",
+        "factor": "1",
+        "quantity": "2",
+        "children": []
+      }
+    ],
+    "extensions": [],
+    "business": {
+      "name": "Obra",
+      "clientName": "Cliente sintetico",
+      "address": "Obra",
+      "date": "2026-02-01",
+      "budgetNumber": "",
+      "ivaRate": 0.1
+    }
+  },
+  "nestedCostCopy": {
+    "schemaVersion": 1,
+    "kind": "budget",
+    "header": {
+      "owner": "X",
+      "version": "FIEBDC-3/2020",
+      "program": "P",
+      "title": "Obra",
+      "priceLabels": ["VENTA"],
+      "charset": "ANSI",
+      "comment": "",
+      "informationType": 2
+    },
+    "settings": {
+      "currency": "EUR",
+      "decimals": {
+        "quantity": 2,
+        "yield": 3,
+        "price": 2,
+        "amount": 2
+      },
+      "percentages": {
+        "indirect": "0",
+        "general": "0",
+        "profit": "0",
+        "discount": "0",
+        "vat": "0"
+      }
+    },
+    "rootConceptId": "c1",
+    "concepts": {
+      "c1": {
+        "id": "c1",
+        "code": "R##",
+        "unit": "",
+        "summary": "Obra",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c3": {
+        "id": "c3",
+        "code": "LEAF",
+        "unit": "ud",
+        "summary": "Material",
+        "prices": ["432187.65", "12.50"],
+        "dates": [],
+        "type": "0",
+        "decomposition": [],
+        "cost": "432187.65"
+      },
+      "c4": {
+        "id": "c4",
+        "code": "COMP",
+        "unit": "ud",
+        "summary": "Componente",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": [
+          {
+            "conceptId": "c3",
+            "factor": "1",
+            "yield": "2"
+          }
+        ]
+      },
+      "c5": {
+        "id": "c5",
+        "code": "ITEM",
+        "unit": "ud",
+        "summary": "Partida",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": [
+          {
+            "conceptId": "c4",
+            "factor": "1",
+            "yield": "1"
+          }
+        ],
+        "source": {
+          "catalogConceptId": "c3"
+        }
+      }
+    },
+    "tree": [
+      {
+        "id": "n1",
+        "conceptId": "c5",
+        "factor": "1",
+        "quantity": "2",
+        "children": []
+      }
+    ],
+    "extensions": [],
+    "business": {
+      "name": "Obra",
+      "clientName": "Cliente sintetico",
+      "address": "Obra",
+      "date": "2026-02-01",
+      "budgetNumber": "",
+      "ivaRate": 0.1
+    }
+  },
+  "compactedDates": {
+    "schemaVersion": 1,
+    "kind": "budget",
+    "header": {
+      "owner": "X",
+      "version": "FIEBDC-3/2020",
+      "program": "P",
+      "title": "Obra",
+      "priceLabels": ["VENTA", "COSTE", "COSTO"],
+      "charset": "ANSI",
+      "comment": "",
+      "informationType": 2
+    },
+    "settings": {
+      "currency": "EUR",
+      "decimals": {
+        "quantity": 2,
+        "yield": 3,
+        "price": 2,
+        "amount": 2
+      },
+      "percentages": {
+        "indirect": "0",
+        "general": "0",
+        "profit": "0",
+        "discount": "0",
+        "vat": "0"
+      }
+    },
+    "rootConceptId": "c1",
+    "concepts": {
+      "c1": {
+        "id": "c1",
+        "code": "R##",
+        "unit": "",
+        "summary": "Obra",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c2": {
+        "id": "c2",
+        "code": "ITEM",
+        "unit": "ud",
+        "summary": "Partida",
+        "prices": ["12.50", "987654.32"],
+        "dates": ["01012026", "02022026"],
+        "type": "0",
+        "decomposition": []
+      }
+    },
+    "tree": [
+      {
+        "id": "n1",
+        "conceptId": "c2",
+        "factor": "1",
+        "quantity": "2",
+        "children": []
+      }
+    ],
+    "extensions": [],
+    "business": {
+      "name": "Obra",
+      "clientName": "",
+      "address": "Obra",
+      "date": "2026-02-01",
+      "budgetNumber": "",
+      "ivaRate": 0.1
+    }
+  }
+}

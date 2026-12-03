@@ -1,35 +1,79 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Share, Link as LinkIcon, X } from 'lucide-react';
+import { publishBudgetLink } from '@bg/app-core/publishBudgetLink';
+import type { BudgetShareScope, BudgetShareTarget } from '@bg/firebase-api/budget';
 import { useAuthStore } from '@/entities/auth';
-import { revokeSharedBudget, shareBudget, useActiveBudgetRecord } from '@/entities/budget';
+import {
+  beginBudgetShare,
+  getActiveBudgetRecord,
+  readBudgetForShare,
+  revokeSharedBudget,
+  shareBudget,
+  useActiveBudgetRecord,
+} from '@/entities/budget';
+import type { PriceReviewReceipt } from '@/entities/construction-document';
 import { useProfileStore } from '@/entities/profile';
 import { EmailVerificationNotice } from '@/features/account';
+import { PriceReviewDialog, usePriceReview, type PriceReviewTarget } from '@/features/bc3-exchange';
 import { toUserMessage } from '@/shared/lib';
 import { Button, ConfirmModal } from '@/shared/ui';
-import { withTimeout } from '@/shared/model/session';
+import { isSessionCurrent, sessionRevision, sessionUid, withTimeout } from '@/shared/model/session';
 export function ShareButton() {
   const budget = useActiveBudgetRecord();
   const company = useProfileStore((s) => s.profile);
+  const uid = useAuthStore((s) => s.user?.uid);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [link, setLink] = useState<{ token: string; url: string } | null>(null);
+  const [storedLink, setLink] = useState<{
+    token: string;
+    url: string;
+    scope: BudgetShareScope;
+  } | null>(null);
+  const link =
+    storedLink &&
+    uid === storedLink.scope.uid &&
+    isSessionCurrent(storedLink.scope.uid, storedLink.scope.sessionRevision)
+      ? storedLink
+      : null;
   const [revoke, setRevoke] = useState(false);
   const refreshVerification = useAuthStore((s) => s.refreshVerification);
   const [needsVerification, setNeedsVerification] = useState(false);
-  const publish = async () => {
-    if (busy || !budget) return;
+  const review = usePriceReview(budget?.document, budget?.id, budget?.revision, 'public-link');
+  const pendingScope = useRef<BudgetShareScope | null>(null);
+  const publish = async (
+    target: PriceReviewTarget,
+    scope: BudgetShareScope,
+    receipt?: PriceReviewReceipt,
+  ) => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
+      const expected: BudgetShareTarget = {
+        scope,
+        document: target.document,
+        currentRecord: getActiveBudgetRecord,
+      };
       // Rules read `email_verified` from the ID token, which can lag behind `user.emailVerified`
       // after verifying in another tab. Sharing is rare and online-only, so always refresh.
-      if (!(await refreshVerification())) {
+      const result = await publishBudgetLink(
+        expected,
+        company,
+        {
+          refreshVerification,
+          readBudgetForShare,
+          shareBudget: (...args) => withTimeout(shareBudget(...args)),
+        },
+        receipt,
+      );
+      readBudgetForShare(expected);
+      if (result.status === 'unverified') {
         setNeedsVerification(true);
         return;
       }
-      const token = await withTimeout(shareBudget(budget, company));
+      const { token } = result;
       const url = `${location.origin}/shared/${token}`;
-      setLink({ token, url });
+      setLink({ token, url, scope });
       if (navigator.share)
         await navigator.share({ title: company.name || 'Presupuesto · budgenerator', url });
       else await navigator.clipboard.writeText(url);
@@ -46,12 +90,34 @@ export function ShareButton() {
       setBusy(false);
     }
   };
+  const start = () => {
+    if (busy) return;
+    setError('');
+    try {
+      const owner = sessionUid();
+      if (!owner || !budget)
+        throw new Error(
+          'La sesión o el presupuesto ha cambiado. Vuelve a preparar el enlace público.',
+        );
+      const scope = beginBudgetShare({
+        uid: owner,
+        sessionRevision: sessionRevision(),
+        documentId: budget.id,
+        documentRevision: budget.revision,
+      });
+      const target = review.start();
+      pendingScope.current = scope;
+      if (target) void publish(target, scope);
+    } catch (cause) {
+      setError(toUserMessage(cause, 'No se ha podido preparar el enlace público.'));
+    }
+  };
   return (
     <div>
       {needsVerification && (
         <EmailVerificationNotice reason="Hasta entonces no podrás crear enlaces públicos." />
       )}
-      <Button variant="secondary" onClick={() => void publish()} loading={busy}>
+      <Button variant="secondary" onClick={start} loading={busy}>
         <Share size={16} />
         {busy ? 'Preparando…' : 'Crear enlace público'}
       </Button>
@@ -84,6 +150,19 @@ export function ShareButton() {
         <p className="field-error" role="alert">
           {error}
         </p>
+      )}
+      {review.request && (
+        <PriceReviewDialog
+          document={review.request.document}
+          plan={review.request.plan}
+          destination="public-link"
+          onClose={review.close}
+          onConfirm={(receipt) => {
+            if (!review.request || !pendingScope.current) return;
+            void publish(review.request, pendingScope.current, receipt);
+            review.close();
+          }}
+        />
       )}
       <ConfirmModal
         open={revoke}

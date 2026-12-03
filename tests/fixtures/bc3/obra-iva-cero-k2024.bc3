@@ -1,0 +1,8 @@
+~V|X|FIEBDC-3/2024|Prueba|Obra IVA cero\COSTE\VENTA|ANSI||2|
+~K|2\2\2\3\2\2\2\2\JPY\2\2\3\3\3\2\3\2\USD\|4\13\6\-5\0\|3\2\\3\3\\2\2\2\2\2\2\2\2\JPY\3\3\\4\3\\3\3\2\2\2\3\4\3\USD\|7|
+~C|R##||Obra IVA cero||0|
+~C|P|ud|Partida medida|987654.32\100||0|
+~C|C|ud|Componente|765432.10\80||0|
+~D|R##|P\2\1.234\|
+~D|P|C\1\1\|
+~M|R##\P|1\|1.234|\Bruto\2\\\|Total declarado|

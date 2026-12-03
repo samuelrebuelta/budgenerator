@@ -1,10 +1,44 @@
 const PENDING_KEY = 'budgenerator:welcome-tour:pending-uid';
+const afterSetupKey = (uid: string) => `budgenerator:welcome-tour:after-setup:${uid}`;
 const COMPLETED_PREFIX = 'budgenerator:welcome-tour:completed:';
 
 type StorageReader = Pick<Storage, 'getItem'>;
 type StorageWriter = Pick<Storage, 'setItem' | 'removeItem'>;
 
 let memoryPendingUid: string | null = null;
+const memoryAfterSetup = new Set<string>();
+
+/** Record intent without making the legacy tour or its redirects eligible. */
+export function markAfterSetupTourPending(uid: string, storage?: StorageReader & StorageWriter) {
+  if (memoryPendingUid === uid) memoryPendingUid = null;
+  try {
+    const session = storage ?? window.sessionStorage;
+    if (session.getItem(PENDING_KEY) === uid) session.removeItem(PENDING_KEY);
+    session.setItem(afterSetupKey(uid), 'true');
+  } catch {
+    memoryAfterSetup.add(uid);
+  }
+}
+
+export function isAfterSetupTourPending(uid: string, storage?: StorageReader): boolean {
+  try {
+    if ((storage ?? window.sessionStorage).getItem(afterSetupKey(uid)) === 'true') return true;
+  } catch {
+    // The marker may still be available in memory.
+  }
+  return memoryAfterSetup.has(uid);
+}
+
+export function consumeAfterSetupTourPending(uid: string, storage?: StorageReader & StorageWriter) {
+  if (!isAfterSetupTourPending(uid, storage)) return false;
+  memoryAfterSetup.delete(uid);
+  try {
+    (storage ?? window.sessionStorage).removeItem(afterSetupKey(uid));
+  } catch {
+    // If storage was blocked, only the in-memory marker was written.
+  }
+  return true;
+}
 
 export function markWelcomeTourPending(uid: string, storage?: StorageWriter) {
   memoryPendingUid = uid;
@@ -37,12 +71,13 @@ export function isWelcomeTourPending(
 
 export function markWelcomeTourComplete(
   uid: string,
-  session?: StorageWriter,
+  session?: StorageReader & StorageWriter,
   local?: StorageWriter,
 ) {
   if (memoryPendingUid === uid) memoryPendingUid = null;
   try {
-    (session ?? window.sessionStorage).removeItem(PENDING_KEY);
+    const store = session ?? window.sessionStorage;
+    if (store.getItem(PENDING_KEY) === uid) store.removeItem(PENDING_KEY);
   } catch {
     // Storage may be unavailable in private browsing.
   }

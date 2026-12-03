@@ -92,7 +92,7 @@ export function PwaStatus() {
   };
   if (online && !update && !chunkError) return null;
   return (
-    <aside className="pwa-notice no-print" aria-live="polite">
+    <aside className="pwa-notice no-print" data-offline={!online || undefined} aria-live="polite">
       {!online ? (
         <>
           <WifiOff size={18} />

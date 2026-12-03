@@ -1,11 +1,40 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
+import { validateWebStarterRelease } from './scripts/check-starter-release.mjs';
+import { resolveStarterDemoEdition } from './packages/domain/src/catalog/starter/releaseEnvironment';
+
+function starterDataset(): Plugin {
+  const moduleId = 'virtual:starter-dataset';
+  const resolvedId = `\0${moduleId}`;
+  let edition: ReturnType<typeof resolveStarterDemoEdition>;
+  return {
+    name: 'bg-starter-dataset',
+    configResolved(config) {
+      edition = resolveStarterDemoEdition(
+        validateWebStarterRelease(config.env),
+        config.env.VITE_STARTER_DEMO_EDITION,
+      );
+    },
+    resolveId(id) {
+      if (id === moduleId) return resolvedId;
+    },
+    load(id) {
+      if (id !== resolvedId) return;
+      if (!edition) return 'export function readStarterDataset() { return null; }';
+      const suffix = edition === 'v2' ? 'V2' : '';
+      const constant = edition === 'v2' ? 'DEMO_STARTER_DATASET_V2' : 'DEMO_STARTER_DATASET';
+      return `import { ${constant} as dataset } from '@bg/domain/catalog/starter/demoCatalog${suffix}';
+              import { readDemoStarterDataset } from '@/features/company-setup/dataset.demo';
+              export function readStarterDataset() { return readDemoStarterDataset(dataset); }`;
+    },
+  };
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), starterDataset()],
   build: {
     rolldownOptions: {
       output: {

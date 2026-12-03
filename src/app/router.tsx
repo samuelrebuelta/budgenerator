@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { LoadingScreen } from '@/shared/ui/LoadingScreen';
+import { setupRoutePath } from '@/features/company-setup/dataset';
 import { ErrorPage } from './ErrorPage';
 const errorElement = <ErrorPage />;
 const hydrateFallbackElement = <LoadingScreen />;
@@ -43,6 +44,21 @@ export const router = createBrowserRouter([
     }),
   },
   { path: '/', element: <Navigate to="/projects" replace /> },
+  ...(setupRoutePath
+    ? [
+        {
+          lazy: async () => ({ Component: (await import('./ProtectedLayout')).SetupLayout }),
+          errorElement,
+          hydrateFallbackElement,
+          children: [
+            {
+              path: setupRoutePath,
+              lazy: async () => ({ Component: (await import('@/pages/setup')).SetupPage }),
+            },
+          ],
+        },
+      ]
+    : []),
   {
     lazy: async () => ({ Component: (await import('./ProtectedLayout')).ProtectedLayout }),
     errorElement,

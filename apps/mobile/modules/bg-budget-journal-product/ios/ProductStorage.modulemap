@@ -1,0 +1,4 @@
+module BG018ProductStoragePrivate {
+  header "ProductStorage.h"
+  export *
+}

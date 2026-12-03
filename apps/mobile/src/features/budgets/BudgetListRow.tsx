@@ -2,6 +2,8 @@ import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { formatEuros } from '@bg/domain';
+import { formatLegacyBudgetDate, LEGACY_BUDGET_LABEL } from '@bg/app-core/budgetConsultation';
+import type { BudgetOverlayList } from '@bg/firebase-api/budget';
 import { colors, spacing } from '@bg/ui-tokens';
 import { Icon, isAndroid, isIOS, systemColors, Text } from '../../ui';
 import { formatBudgetDate, type BudgetListEntry } from './model';
@@ -106,6 +108,48 @@ export const BudgetListRow = memo(function BudgetListRow({
     </ReanimatedSwipeable>
   );
 });
+
+export function LegacyBudgetListRow({
+  entry,
+  onOpen,
+}: {
+  entry: BudgetOverlayList['legacyEntries'][number];
+  onOpen: (id: string) => void;
+}) {
+  const readable = entry.status === 'legacy-readable';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => onOpen(entry.id)}
+      android_ripple={{ color: systemColors.ripple }}
+      style={({ pressed }) => [styles.row, pressed && isIOS && styles.pressed]}
+      testID={`legacy-budget-row-${entry.id}`}
+    >
+      <View style={styles.number}>
+        <Text variant="caption" weight="semibold" tone="muted" numberOfLines={1}>
+          {readable ? entry.budgetNumber || '—' : '—'}
+        </Text>
+      </View>
+      <View style={styles.texts}>
+        <Text weight="semibold" tone="strong">
+          {readable ? entry.clientName || 'Sin cliente' : 'Datos históricos no disponibles'}
+        </Text>
+        <Text variant="caption" tone="muted">{`${LEGACY_BUDGET_LABEL} · Solo lectura`}</Text>
+      </View>
+      <View style={styles.trailing}>
+        <Text weight="semibold" tone="strong" style={styles.amount}>
+          {readable ? formatEuros(entry.total) : 'Sin importe'}
+        </Text>
+        {readable ? (
+          <Text variant="caption" tone="muted">
+            {formatLegacyBudgetDate(entry.date)}
+          </Text>
+        ) : null}
+      </View>
+      {isIOS ? <Icon name="chevron-right" size={14} color={colors['ink-subtle']} /> : null}
+    </Pressable>
+  );
+}
 
 const styles = StyleSheet.create({
   row: {

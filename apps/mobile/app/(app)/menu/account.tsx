@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { t } from '@bg/domain/i18n';
 import { toUserMessage } from '@bg/domain/lib/errors';
-import { colors, spacing } from '@bg/ui-tokens';
+import { spacing } from '@bg/ui-tokens';
 import { EmailVerificationNotice } from '../../../src/features/account/EmailVerificationNotice';
+import { NotificationSettingsSection } from '../../../src/features/account/NotificationSettingsSection';
 import { LegalLinks } from '../../../src/features/legal/LegalLinks';
-import { signOutAndWipe } from '../../../src/session';
+import { signOutAndWipe, useSession } from '../../../src/session';
 import { useAuthStore, useUserStore } from '../../../src/state/stores';
 import { menuOnGlass } from '../../../src/navigation/options';
-import { Button, Card, Notice, Screen, Text } from '../../../src/ui';
+import { Button, ListGroup, ListRow, Notice, Screen, Text } from '../../../src/ui';
 
 function formatPlanDate(value: string) {
   return new Date(value).toLocaleDateString('es-ES', {
@@ -19,11 +21,11 @@ function formatPlanDate(value: string) {
 }
 
 /**
- * Mi cuenta, basic data (web `AccountPage`): email, verification notice and plan without prices
- * or purchase calls (D7), plus sign-out, which wipes this account from the device (D3).
- * Password, notifications and account deletion arrive in phase 2.
+ * Account settings, with an informational plan (D7) and device data wipe on sign-out (D3).
  */
 export default function AccountScreen() {
+  const router = useRouter();
+  const { admitted } = useSession();
   const email = useAuthStore((state) => state.user?.email ?? '');
   const userData = useUserStore((state) => state.userData);
   const [signingOut, setSigningOut] = useState(false);
@@ -37,22 +39,33 @@ export default function AccountScreen() {
     setSigningOut(true);
     setError(null);
     try {
-      await signOutAndWipe();
+      await signOutAndWipe(
+        admitted,
+        (pending) =>
+          new Promise<boolean>((resolve) => {
+            Alert.alert(
+              'Cerrar sesión',
+              pending
+                ? 'Hay partidas pendientes de sincronizar. Si cierras sesión, se perderán los cambios que aún no se hayan enviado.'
+                : 'Se borrarán de este dispositivo los datos guardados para usar sin conexión.',
+              [
+                { text: 'Cancelar', style: 'cancel', onPress: () => resolve(false) },
+                {
+                  text: pending ? 'Descartar y cerrar sesión' : 'Cerrar sesión',
+                  style: 'destructive',
+                  onPress: () => resolve(true),
+                },
+              ],
+              { cancelable: true, onDismiss: () => resolve(false) },
+            );
+          }),
+      );
     } catch (e) {
-      setSigningOut(false);
       setError(toUserMessage(e, 'No se ha podido cerrar la sesión. Inténtalo de nuevo.'));
+    } finally {
+      setSigningOut(false);
     }
   };
-
-  const confirmSignOut = () =>
-    Alert.alert(
-      'Cerrar sesión',
-      'Se borrarán de este dispositivo los datos guardados para usar sin conexión.',
-      [
-        { text: t('common.cancel'), style: 'cancel' },
-        { text: 'Cerrar sesión', style: 'destructive', onPress: () => void signOut() },
-      ],
-    );
 
   return (
     <Screen edges={['bottom']} transparent={menuOnGlass}>
@@ -75,11 +88,14 @@ export default function AccountScreen() {
       ) : (
         <Notice tone="info" title={t('account.planFree')} icon="star" />
       )}
-      <Card style={styles.card}>
-        <Text variant="label" weight="regular" tone="muted">
-          La contraseña, los avisos y los datos de la cuenta se gestionan de momento desde la web.
-        </Text>
-      </Card>
+      <ListGroup>
+        <ListRow
+          title="Cambiar contraseña"
+          icon="lock"
+          onPress={() => router.push('/menu/change-password')}
+        />
+      </ListGroup>
+      <NotificationSettingsSection />
       {error ? (
         <Notice tone="danger" plain>
           {error}
@@ -92,7 +108,15 @@ export default function AccountScreen() {
           variant="secondary"
           fullWidth
           loading={signingOut}
-          onPress={confirmSignOut}
+          onPress={() => void signOut()}
+        />
+        <Button
+          label="Borrar cuenta"
+          icon="trash-2"
+          variant="danger"
+          fullWidth
+          disabled={signingOut}
+          onPress={() => router.push('/menu/delete-account')}
         />
       </View>
       <LegalLinks />
@@ -101,6 +125,5 @@ export default function AccountScreen() {
 }
 
 const styles = StyleSheet.create({
-  card: { gap: spacing[2], borderColor: colors.line },
   actions: { gap: spacing[2] },
 });

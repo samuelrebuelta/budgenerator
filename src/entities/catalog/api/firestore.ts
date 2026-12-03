@@ -12,4 +12,5 @@ const repository = createCatalogRepository({
   guardMutation: guardNetworkMutation,
 });
 
-export const { catalogRef, fetchCatalog, ensureCatalog, saveCatalog } = repository;
+export const { catalogRef, fetchCatalog, ensureCatalog, saveCatalog, commitSetupImport } =
+  repository;

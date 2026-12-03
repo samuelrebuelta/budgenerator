@@ -52,6 +52,7 @@ export function validateConstructionContent(
 ): ConstructionDocumentIssue[] {
   const issues: ConstructionDocumentIssue[] = [];
   const concepts = content.concepts;
+  const ownConcept = (id: string) => (Object.hasOwn(concepts, id) ? concepts[id] : undefined);
   const codes = new Map<string, string>();
 
   for (const [key, concept] of Object.entries(concepts)) {
@@ -85,7 +86,7 @@ export function validateConstructionContent(
         message: `El precio del concepto ${concept.code} no es numérico.`,
       });
     for (const line of concept.decomposition) {
-      if (!concepts[line.conceptId])
+      if (!ownConcept(line.conceptId))
         issues.push({
           code: 'unknown-concept-reference',
           codeReference: concept.code,
@@ -100,7 +101,7 @@ export function validateConstructionContent(
     }
   }
 
-  if (!concepts[content.rootConceptId])
+  if (!ownConcept(content.rootConceptId))
     issues.push({ code: 'missing-root', message: 'El documento no tiene concepto raíz.' });
 
   const nodeIds = new Set<string>();
@@ -111,7 +112,7 @@ export function validateConstructionContent(
         message: `El identificador de ocurrencia ${node.id} está repetido.`,
       });
     nodeIds.add(node.id);
-    const concept = concepts[node.conceptId];
+    const concept = ownConcept(node.conceptId);
     if (!concept)
       issues.push({
         code: 'unknown-concept-reference',
@@ -135,16 +136,18 @@ export function validateConstructionContent(
   const done = new Set<string>();
   const visit = (id: string): void => {
     if (done.has(id)) return;
+    const concept = ownConcept(id);
+    if (!concept) return;
     if (visiting.has(id)) {
       issues.push({
         code: 'cyclic-decomposition',
-        codeReference: concepts[id]?.code,
-        message: `La descomposición del concepto ${concepts[id]?.code ?? id} contiene un ciclo.`,
+        codeReference: concept.code,
+        message: `La descomposición del concepto ${concept.code} contiene un ciclo.`,
       });
       return;
     }
     visiting.add(id);
-    for (const line of concepts[id]?.decomposition ?? []) visit(line.conceptId);
+    for (const line of concept.decomposition) visit(line.conceptId);
     visiting.delete(id);
     done.add(id);
   };

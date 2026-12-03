@@ -26,8 +26,34 @@ service cloud.firestore {
     function optionalText(data, key, max) {
       return !(key in data) || (data[key] is string && data[key].size() <= max);
     }
-    function validProfile(data) {
-      return data.keys().hasOnly(['name', 'cif', 'address', 'phone', 'email', 'privacyPolicyUrl', 'logo'])
+    function validTradeAt(trades, index) {
+      return trades.size() <= index || (trades[index] is string
+        && trades[index].size() > 0 && trades[index].size() <= 40);
+    }
+    function validTrades(trades) {
+      return trades is list && trades.size() <= 20
+        && validTradeAt(trades, 0) && validTradeAt(trades, 1)
+        && validTradeAt(trades, 2) && validTradeAt(trades, 3)
+        && validTradeAt(trades, 4) && validTradeAt(trades, 5)
+        && validTradeAt(trades, 6) && validTradeAt(trades, 7)
+        && validTradeAt(trades, 8) && validTradeAt(trades, 9)
+        && validTradeAt(trades, 10) && validTradeAt(trades, 11)
+        && validTradeAt(trades, 12) && validTradeAt(trades, 13)
+        && validTradeAt(trades, 14) && validTradeAt(trades, 15)
+        && validTradeAt(trades, 16) && validTradeAt(trades, 17)
+        && validTradeAt(trades, 18) && validTradeAt(trades, 19);
+    }
+    function validSetup(setup, previous) {
+      return setup is map && (
+        (setup.status == 'skipped' && setup.keys().hasOnly(['status'])
+          && previous.get('status', '') != 'completed')
+        || (setup.status == 'completed' && setup.keys().hasOnly(['status', 'version', 'completedAt'])
+          && setup.version is int && setup.version > 0 && setup.completedAt is timestamp
+          && (previous.get('status', '') == 'completed' ? setup == previous : setup.completedAt == request.time))
+      );
+    }
+    function validProfile(data, previous) {
+      return data.keys().hasOnly(['name', 'cif', 'address', 'phone', 'email', 'privacyPolicyUrl', 'logo', 'setup', 'trades'])
         && optionalText(data, 'name', 200) && optionalText(data, 'cif', 40)
         && optionalText(data, 'address', 400) && optionalText(data, 'phone', 40)
         && optionalText(data, 'email', 254)
@@ -37,7 +63,11 @@ service cloud.firestore {
         // Compressed client-side to ~400 px WebP/JPEG; keeps the document far from 1 MiB.
         && (!('logo' in data) || data.logo == ''
           || (data.logo is string && data.logo.size() <= 200000
-            && data.logo.matches('^data:image/(webp|jpeg|png);base64,.*')));
+            && data.logo.matches('^data:image/(webp|jpeg|png);base64,.*')))
+        && (!('trades' in data) ? !('trades' in previous)
+          : validTrades(data.trades) && data.trades.hasAll(previous.get('trades', [])))
+        && (!('setup' in data) ? !('setup' in previous)
+          : validSetup(data.setup, previous.get('setup', {})));
     }
     function validAccount(a) {
       return a.keys().hasOnly(['isAdmin', 'plan', 'premiumExpiresAt', 'premiumExpiresAtMillis'])
@@ -75,15 +105,19 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'id', 'kind', 'schemaVersion', 'revision', 'contentRevision', 'chunkCount',
           'createdAt', 'updatedAt', 'name', 'clientName', 'address', 'date', 'budgetNumber',
-          'ivaRate', 'adjustment', 'number', 'acceptedAt', 'projectId', 'sourceLeadId'
+          'ivaRate', 'adjustment', 'number', 'acceptedAt', 'projectId', 'sourceLeadId', 'legacyConversion'
         ])
+        && (kind == 'budget' || !('legacyConversion' in d))
         && d.id == id && d.kind == kind && d.schemaVersion == 1
         && d.revision is int && d.revision >= 1
         && d.contentRevision is int && d.contentRevision >= 1 && d.contentRevision <= d.revision
         && d.chunkCount is int && d.chunkCount >= 1 && d.chunkCount <= 8
         && d.createdAt is string && d.createdAt.size() <= 40
         && d.updatedAt is string && d.updatedAt.size() <= 40
-        && d.name is string && d.name.size() <= 200
+        && validDocumentBusiness(d);
+    }
+    function validDocumentBusiness(d) {
+      return d.name is string && d.name.size() <= 200
         && d.clientName is string && d.clientName.size() <= 200
         && d.address is string && d.address.size() <= 300
         && d.date is string && d.date.size() <= 40
@@ -104,20 +138,132 @@ service cloud.firestore {
     }
     function validChunk(index, rootPath) {
       let root = getAfter(rootPath).data;
+      return validChunkData(index, root) && (exists(rootPath)
+        ? root.revision == get(rootPath).data.revision + 1
+        : root.revision == 1);
+    }
+    function validChunkData(index, root) {
       let data = request.resource.data;
       return data.keys().hasOnly(['index', 'revision', 'data'])
         && index.matches('^[0-7]$') && data.index == int(index)
         && data.index < root.chunkCount
         && data.revision == root.contentRevision
-        && data.data is string && data.data.size() <= 1000000
-        && (exists(rootPath)
-          ? root.revision == get(rootPath).data.revision + 1
-          : root.revision == 1);
+        && data.data is string && data.data.size() <= 1000000;
+    }
+    function validBudgetChunkWrite(uid, id, index) {
+      let path = /databases/$(database)/documents/users/$(uid)/budgets/$(id);
+      let after = getAfter(path).data;
+      let before = get(path);
+      return after.get('acceptedAt', null) == null && after.get('projectId', null) == null
+        && validChunkData(index, after)
+        && after.revision == (before == null ? 1 : before.data.revision + 1)
+        && (after.number != 0 || index != '0' || validConvertedBudgetSlots(uid, id, after));
     }
     function validChunkDelete(index, rootPath) {
       return !existsAfter(rootPath)
         || (int(index) >= getAfter(rootPath).data.chunkCount
           && getAfter(rootPath).data.revision == get(rootPath).data.revision + 1);
+    }
+    function budgetChunkRemoved(uid, id, index) {
+      return !existsAfter(/databases/$(database)/documents/users/$(uid)/budgets/$(id)/content/$(index));
+    }
+    function validBudgetDeleteContent(uid, id, root) {
+      // Check the previous state: content/0 is removed by the same batch as the root.
+      let first = get(/databases/$(database)/documents/users/$(uid)/budgets/$(id)/content/0).data;
+      return first.keys().hasOnly(['index', 'revision', 'data'])
+        && first.index == 0 && first.revision == root.contentRevision
+        && first.data is string && first.data.size() <= 1000000
+        && budgetChunkRemoved(uid, id, '0')
+        && ((root.number > 0 && root.chunkCount <= 1) || budgetChunkRemoved(uid, id, '1'))
+        && ((root.number > 0 && root.chunkCount <= 2) || budgetChunkRemoved(uid, id, '2'))
+        && ((root.number > 0 && root.chunkCount <= 3) || budgetChunkRemoved(uid, id, '3'))
+        && ((root.number > 0 && root.chunkCount <= 4) || budgetChunkRemoved(uid, id, '4'))
+        && ((root.number > 0 && root.chunkCount <= 5) || budgetChunkRemoved(uid, id, '5'))
+        && ((root.number > 0 && root.chunkCount <= 6) || budgetChunkRemoved(uid, id, '6'))
+        && ((root.number > 0 && root.chunkCount <= 7) || budgetChunkRemoved(uid, id, '7'));
+    }
+    function ordinaryBudgetOrdinal(root) {
+      return root.number is int && root.number > 0 && !('legacyConversion' in root);
+    }
+    function validLegacyConversionMark(mark) {
+      return mark is map && mark.version == 1 && (
+        (mark.ivaOrigin == 'absent' && mark.keys().hasOnly(['version', 'ivaOrigin']))
+        || (mark.ivaOrigin == 'explicit' && mark.keys().hasOnly(['version', 'ivaOrigin', 'originalIvaRate'])
+          && mark.originalIvaRate is number && mark.originalIvaRate >= 0 && mark.originalIvaRate <= 1)
+      );
+    }
+    function convertedBudgetOrdinal(root) {
+      return root.number is int && root.number == 0
+        && root.contentRevision == root.revision
+        && validLegacyConversionMark(root.get('legacyConversion', null))
+        && root.get('acceptedAt', null) == null && root.get('projectId', null) == null
+        && root.get('sourceLeadId', null) == null;
+    }
+    function validCanonicalBudgetRoot(id, root) {
+      return validDocumentRoot(id, root, 'budget')
+        && (root.number == 0 ? convertedBudgetOrdinal(root) : (
+          ordinaryBudgetOrdinal(root)
+          && (root.get('acceptedAt', null) == null || root.acceptedAt is string)
+          && (root.get('projectId', null) == null || root.projectId is string)
+          && (root.get('sourceLeadId', null) == null
+            || (root.sourceLeadId is string && root.sourceLeadId.size() <= 128))
+        ));
+    }
+    function validBudgetLinkId(id) {
+      return id is string && id.size() > 0 && id != '.' && id != '..' && id.matches('^[^/]+$');
+    }
+    function validOrdinaryBudgetLink(uid, id, leadId) {
+      let root = getAfter(/databases/$(database)/documents/users/$(uid)/budgets/$(id)).data;
+      return root.number > 0 && validCanonicalBudgetRoot(id, root)
+        && (leadId == null || root.get('sourceLeadId', null) == leadId);
+    }
+    function canSetLeadBudgetLink(uid, id) {
+      let previous = resource.data.get('budgetId', null);
+      // Check the previous root before the batch: deleting it in this batch does not free the link.
+      return previous == null || previous == id || (validBudgetLinkId(previous)
+        && !exists(/databases/$(database)/documents/users/$(uid)/budgets/$(previous)));
+    }
+    function validBudgetDelete(uid, id, root) {
+      return validCanonicalBudgetRoot(id, root)
+        && root.get('acceptedAt', null) == null
+        && root.get('projectId', null) == null
+        && validBudgetDeleteContent(uid, id, root);
+    }
+    function budgetSlotAfter(uid, id, index, count, revision) {
+      let path = /databases/$(database)/documents/users/$(uid)/budgets/$(id)/content/$(index);
+      let slot = getAfter(path);
+      let position = int(index);
+      return position >= count ? slot == null : validBudgetSlotData(slot.data, position, revision);
+    }
+    function validBudgetSlotData(chunk, index, revision) {
+      let payload = chunk.data;
+      return chunk == {'index': index, 'revision': revision, 'data': payload}
+        && payload is string && payload.size() <= 1000000;
+    }
+    function validConvertedBudgetSlots(uid, id, after) {
+      let count = after.chunkCount;
+      let revision = after.contentRevision;
+      // This is the rule for the required write to slot 0. Check the other seven here
+      // so a valid large batch does not exceed the root rule's expression budget.
+      return budgetSlotAfter(uid, id, '1', count, revision)
+        && budgetSlotAfter(uid, id, '2', count, revision) && budgetSlotAfter(uid, id, '3', count, revision)
+        && budgetSlotAfter(uid, id, '4', count, revision) && budgetSlotAfter(uid, id, '5', count, revision)
+        && budgetSlotAfter(uid, id, '6', count, revision) && budgetSlotAfter(uid, id, '7', count, revision);
+    }
+    function validConvertedBudgetSave(uid, id, before, after) {
+      let first = /databases/$(database)/documents/users/$(uid)/budgets/$(id)/content/0;
+      // The pre-state was validated in full; the diff freezes its identity and accreditation.
+      return after.diff(before).affectedKeys().hasOnly([
+          'revision', 'contentRevision', 'chunkCount', 'updatedAt', 'name',
+          'clientName', 'address', 'date', 'budgetNumber', 'ivaRate', 'adjustment'
+        ])
+        && after.revision is int && after.revision == before.revision + 1
+        && after.contentRevision is int && after.contentRevision == after.revision
+        && after.chunkCount is int && after.chunkCount >= 1 && after.chunkCount <= 8
+        && after.updatedAt is string && after.updatedAt.size() <= 40 && validDocumentBusiness(after)
+        // Different pre/post revisions force a write to slot 0 in this same batch.
+        && get(first).data.revision == before.contentRevision
+        && getAfter(first).data.revision == after.contentRevision;
     }
     function validProjectLink(uid, id) {
       let projectId = request.resource.data.get('projectId', '');
@@ -132,6 +278,7 @@ service cloud.firestore {
       let sourceAfter = getAfter(budgetRef).data;
       return request.resource.data.id == projectId
         && budgetId is string && budgetId.size() > 0
+        && ordinaryBudgetOrdinal(sourceBefore) && ordinaryBudgetOrdinal(sourceAfter)
         && sourceBefore.get('acceptedAt', null) is string
         && sourceBefore.get('projectId', null) == null
         && sourceAfter.get('projectId', null) == projectId;
@@ -429,7 +576,7 @@ service cloud.firestore {
         && data.completed is map && data.completed.size() <= 10000
         && data.updatedAt is string && data.updatedAt.size() <= 40;
     }
-    function validBudgetUpdate(uid, id) {
+    function validOrdinaryBudgetUpdate(uid, id) {
       let before = resource.data;
       let after = request.resource.data;
       let changed = after.diff(before).affectedKeys();
@@ -447,10 +594,19 @@ service cloud.firestore {
       let linkedMetadata = oldAccepted is string && newAccepted == oldAccepted
         && oldProject is string && newProject == oldProject
         && validLinkedBudgetMetadataUpdate(uid, id);
-      return canUse(uid) && validRootUpdate(uid, 'budgets', id, 'budget')
+      return validRootUpdate(uid, 'budgets', id, 'budget')
+        && ordinaryBudgetOrdinal(after)
         && after.number == before.number
         && after.get('sourceLeadId', null) == before.get('sourceLeadId', null)
         && (editable || acceptanceChange || conversion || linkedMetadata);
+    }
+    function validBudgetUpdate(uid, id) {
+      let before = resource.data;
+      // Neither update path can turn a legacy or mixed root into an editable BC3 budget.
+      return canUse(uid) && validCanonicalBudgetRoot(id, before)
+        && (before.number == 0
+          ? validConvertedBudgetSave(uid, id, before, request.resource.data)
+          : validOrdinaryBudgetUpdate(uid, id));
     }
     match /users/{uid} {
       allow get: if owner(uid) || isAdmin();
@@ -471,14 +627,12 @@ service cloud.firestore {
       allow delete: if false;
       match /budgets/{id} {
         allow read: if canUse(uid);
-        allow delete: if canUse(uid)
-          && resource.data.get('acceptedAt', null) == null
-          && resource.data.get('projectId', null) == null;
+        allow delete: if canUse(uid) && validBudgetDelete(uid, id, resource.data);
         // Creation consumes one quota slot and takes the next number from the account counter.
         allow create: if owner(uid)
           && validDocumentRoot(id, request.resource.data, 'budget')
           && request.resource.data.revision == 1 && request.resource.data.contentRevision == 1
-          && request.resource.data.number is int
+          && ordinaryBudgetOrdinal(request.resource.data)
           && request.resource.data.number == getAfter(/databases/$(database)/documents/users/$(uid)).data.totalBudgetsCreated
           && request.resource.data.get('acceptedAt', null) == null
           && request.resource.data.get('projectId', null) == null
@@ -491,9 +645,7 @@ service cloud.firestore {
           allow read: if canUse(uid);
           // Content is frozen once the budget is accepted or converted.
           allow create, update: if owner(uid)
-            && validChunk(index, /databases/$(database)/documents/users/$(uid)/budgets/$(id))
-            && getAfter(/databases/$(database)/documents/users/$(uid)/budgets/$(id)).data.get('acceptedAt', null) == null
-            && getAfter(/databases/$(database)/documents/users/$(uid)/budgets/$(id)).data.get('projectId', null) == null;
+            && validBudgetChunkWrite(uid, id, index);
           allow delete: if owner(uid)
             && validChunkDelete(index, /databases/$(database)/documents/users/$(uid)/budgets/$(id));
         }
@@ -659,18 +811,21 @@ service cloud.firestore {
       }
       match /profile/{documentId} {
         allow read: if owner(uid);
-        allow create, update: if owner(uid) && documentId == 'data'
-          && validProfile(request.resource.data);
-        allow delete: if owner(uid);
+        allow create: if owner(uid) && documentId == 'data'
+          && validProfile(request.resource.data, {});
+        allow update: if owner(uid) && documentId == 'data'
+          && validProfile(request.resource.data, resource.data);
+        allow delete: if owner(uid) && (documentId != 'data'
+          || !resource.data.keys().hasAny(['setup', 'trades']));
       }
       match /leads/{leadId} {
         allow get, list: if owner(uid);
         allow create: if false;
         allow update: if owner(uid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['budgetId'])
-          && request.resource.data.budgetId is string
-          && request.resource.data.budgetId.size() > 0
-          && existsAfter(/databases/$(database)/documents/users/$(uid)/budgets/$(request.resource.data.budgetId));
+          && validBudgetLinkId(request.resource.data.budgetId)
+          && canSetLeadBudgetLink(uid, request.resource.data.budgetId)
+          && validOrdinaryBudgetLink(uid, request.resource.data.budgetId, leadId);
         allow delete: if owner(uid);
       }
       match /{collectionName}/{documentId} {
@@ -691,12 +846,13 @@ service cloud.firestore {
         && request.resource.data.sharedAt is string && request.resource.data.sharedAt.size() <= 40
         && request.resource.data.budget is map
         && request.resource.data.budget.keys().hasOnly(['id', 'clientName', 'address', 'date', 'budgetNumber', 'ivaRate', 'adjustment', 'createdAt'])
-        && request.resource.data.budget.id is string && request.resource.data.budget.id.size() <= 128
+        && validBudgetLinkId(request.resource.data.budget.id) && request.resource.data.budget.id.size() <= 128
         && request.resource.data.budget.ivaRate is number
         && validAdjustment(request.resource.data.budget)
         && request.resource.data.content is string && request.resource.data.content.size() <= 1000000
         && request.resource.data.company is map
-        && request.resource.data.company.keys().hasOnly(['name', 'cif', 'address', 'phone', 'email', 'logo']);
+        && request.resource.data.company.keys().hasOnly(['name', 'cif', 'address', 'phone', 'email', 'logo'])
+        && validOrdinaryBudgetLink(request.auth.uid, request.resource.data.budget.id, null);
       allow update: if false;
       allow delete: if signedIn() && (resource.data.get('ownerUid', '') == request.auth.uid || isAdmin());
     }

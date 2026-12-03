@@ -1,0 +1,11 @@
+apps/mobile/modules/bg-receipt-runtime/android/build.gradle
+apps/mobile/modules/bg-receipt-runtime/android/src/main/AndroidManifest.xml
+apps/mobile/modules/bg-receipt-runtime/android/src/main/java/com/budgenerator/bg019/receipts/BgReceiptRuntimeModule.kt
+apps/mobile/modules/bg-receipt-runtime/expo-module.config.json
+apps/mobile/modules/bg-receipt-runtime/ios/BgReceiptRuntime.podspec
+apps/mobile/modules/bg-receipt-runtime/ios/BgReceiptRuntimeModule.swift
+apps/mobile/modules/bg-receipt-runtime/package.json
+apps/mobile/src/platform/firebase.ts
+apps/mobile/tests/projectReceiptNativeRuntime.test.ts
+apps/mobile/tests/projectReceiptProductBinding.test.ts
+docs/specs/BG-019-pagos.md

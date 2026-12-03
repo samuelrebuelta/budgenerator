@@ -1,0 +1,10 @@
+# BG-019 · C1: lectura confirmada y UUID de anotación
+
+Verificación en host, `budgenerator-candidata` (HEAD base `44b7b13`, cambios locales). `receivedDay` sigue siendo el único campo para la fecha civil. El patrón del identificador coincide con el de la propuesta de Rules revisada: `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`.
+
+- **RED** — `pnpm test --cache=false packages/firebase-api/tests/projectReceipts.test.ts`: 19 fallos esperados y 26 pruebas correctas. Faltaba rechazar evidencia ausente, incompleta o no booleana en consultas y en la relectura de un commit confirmado cuyo ACK se perdió. Además, IDs no válidos llegaban al SDK de referencias y se admitían UUID de versión o variante incorrectas.
+- **GREEN** — mismo comando: **45/45**. Una consulta no acreditada no devuelve un historial vacío. Una relectura sin evidencia deja el intento incierto, incluso si el documento existe, sin volver a escribir ni generar otro ID. Siguen cubiertos el reenvío explícito, la carrera con dos transacciones, el cambio de sesión y el aislamiento de la cuota. El fixture de este repositorio solo simula un resultado confirmado añadiendo ambos booleanos exactos; no cambió el adaptador común del fixture en C1.
+
+**Contraste estático del puerto real:** `firebase@12.14.0` y `@react-native-firebase/firestore@27.1.1`. Los dos adaptadores inyectan `getDocFromServer`, `getDocsFromServer` y `runTransaction` sin sustituir sus metadatos ni sus opciones. En el SDK web, `SnapshotMetadata` expone `fromCache` y `hasPendingWrites` y las lecturas explícitas usan `source: 'server'`. En RN los dos serializadores nativos entregan esos booleanos para documentos y consultas, y `FirestoreSnapshotMetadata` los expone con los mismos nombres. `runTransaction` recibe `{ maxAttempts: 1 }` y el fixture verifica la opción en las transacciones ejecutadas. No se conectó el SDK a un servicio en esta comprobación.
+
+El siguiente contraste es el combo aislado de repositorio y Rules con el SDK real, incluido un reenvío con el mismo UUID y la lectura del historial confirmado. Los resultados de host no se atribuyen al emulador.

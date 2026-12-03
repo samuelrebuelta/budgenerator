@@ -1,10 +1,15 @@
 import { Alert, Linking } from 'react-native';
+import { Text } from 'react-native';
+import { createMMKV } from 'react-native-mmkv';
+import { act, render } from '@testing-library/react-native';
+import { signOut } from '@react-native-firebase/auth';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { LEGAL_TERMS_VERSION } from '@bg/domain/lib/legal';
 import * as sessionReset from '../src/platform/sessionReset';
 import { userStorage } from '../src/platform/userStorage';
 import { LAST_TAB_KEY } from '../src/navigation/lastTab';
 import { coordinator, repositories, useAuthStore } from '../src/state/stores';
+import { SessionProvider, useSession } from '../src/session';
 import { setMockUser } from './helpers';
 
 beforeEach(() => {
@@ -14,6 +19,48 @@ beforeEach(() => {
 });
 
 const STRONG_PASSWORD = 'Reforma2026';
+
+it.each(['signIn', 'signUp'] as const)(
+  'reconcilia al mismo Auth si %s falla mientras D3 esperaba',
+  async (method) => {
+    const disk = createMMKV({ id: 'device-session' });
+    disk.set('session.lastUid', 'old-device-user');
+    setMockUser({ uid: 'still-signed-in' });
+    let finishReset!: () => void;
+    const reset = jest
+      .spyOn(sessionReset, 'resetSession')
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishReset = resolve)));
+    const auth =
+      method === 'signIn' ? repositories.auth.signInWithEmail : repositories.auth.signUpWithEmail;
+    jest.mocked(auth).mockImplementationOnce(async () => {
+      // An ID token refresh may replace the SDK snapshot without emitting onAuthStateChanged.
+      if (method === 'signUp') setMockUser({ uid: 'still-signed-in' });
+      throw { code: 'auth/invalid-credential' };
+    });
+    function Probe() {
+      const { uid, deviceReady } = useSession();
+      return <Text>{deviceReady ? `Listo ${uid}` : `Pendiente ${uid}`}</Text>;
+    }
+    try {
+      await render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+      await waitFor(() => expect(reset).toHaveBeenCalledTimes(1));
+      expect(screen.getByText('Pendiente still-signed-in')).toBeOnTheScreen();
+      await act(async () => {
+        await useAuthStore.getState()[method]('same@example.com', STRONG_PASSWORD);
+      });
+      await act(async () => finishReset());
+      expect(await screen.findByText('Listo still-signed-in')).toBeOnTheScreen();
+      expect(disk.getString('session.lastUid')).toBe('still-signed-in');
+    } finally {
+      finishReset?.();
+      reset.mockRestore();
+    }
+  },
+);
 
 describe('registro', () => {
   it('exige aceptar las condiciones y guarda la versión aceptada al crear la cuenta', async () => {
@@ -101,6 +148,34 @@ describe('recuperar contraseña', () => {
 });
 
 describe('cerrar sesión (D3)', () => {
+  it('muestra Reintentar si Auth falla con el mismo UID sin volver a cargar sus stores', async () => {
+    const nativeSignOut = jest
+      .mocked(signOut)
+      .mockRejectedValueOnce(new Error('auth no disponible'));
+    const load = jest.spyOn(coordinator, 'loadSession');
+    const reset = jest.spyOn(sessionReset, 'resetSession');
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.style === 'destructive')?.onPress?.();
+    });
+    setMockUser({ uid: 'retry-signout' });
+    await renderRouter('./app', { initialUrl: '/menu/account' });
+    const close = await screen.findByRole('button', { name: 'Cerrar sesión' });
+    load.mockClear();
+    await fireEvent.press(close);
+
+    const retry = await screen.findByRole('button', { name: 'Reintentar' });
+    expect(screen.queryByTestId('account-email')).toBeNull();
+    expect(nativeSignOut).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+    await fireEvent.press(retry);
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+    expect(reset).toHaveBeenCalledTimes(2);
+    expect(nativeSignOut).toHaveBeenCalledTimes(2);
+    expect(load).not.toHaveBeenCalled();
+    load.mockRestore();
+    reset.mockRestore();
+  });
+
   it('borra la cuenta del dispositivo con resetSession y vuelve al login', async () => {
     const reset = jest.spyOn(sessionReset, 'resetSession');
     jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
@@ -118,7 +193,7 @@ describe('cerrar sesión (D3)', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Cerrar sesión' }));
 
     await waitFor(() => expect(screen).toHavePathname('/login'));
-    expect(reset).toHaveBeenCalledWith('leaving');
+    expect(reset).toHaveBeenCalledWith('leaving', undefined, { canSignOut: expect.any(Function) });
     // MMKV of the UID (last tab included) is gone.
     expect(userStorage('leaving').getString(LAST_TAB_KEY)).toBeUndefined();
   });

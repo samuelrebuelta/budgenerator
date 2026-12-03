@@ -37,6 +37,8 @@ pnpm docs:check
 
 `pnpm test` (Vitest) no recoge los tests de `apps/mobile/tests`, que son de Jest. `pnpm lint` y `pnpm format:check` sí incluyen `apps/mobile`, salvo `ios/` y `android/`, que genera `expo prebuild`. Cómo compilar el dev client y conectarlo a los emuladores: [README de la app](../apps/mobile/README.md).
 
+`pnpm docs:check` revisa `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, `README.md` y los Markdown de `docs/` que estén en el índice de Git o sean nuevos y no estén ignorados. No lee notas `*.local.md` (incluida la nota privada de acceso), ni documentos bajo `archive/`, `testing-evidence/` o `analysis/`. No sigue enlaces simbólicos al seleccionar documentos ni al comprobar destinos; los enlaces relativos deben resolver dentro del repositorio.
+
 `scripts/deploy.mjs` reutiliza lint, formato, unitarias, reglas e integración de notificaciones cuando la CI de `main` ha pasado para el SHA que se va a desplegar. `--full-checks` vuelve a ejecutar esos checks locales (notificaciones sólo si se incluyen Functions). El build del destino y, para Hosting, la verificación de `dist` se ejecutan en cada despliegue. La suite de navegador se ejecuta en CI.
 
 ### Emuladores en puertos alternativos

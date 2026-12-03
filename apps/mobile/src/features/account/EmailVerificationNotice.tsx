@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { colors, spacing } from '@bg/ui-tokens';
 import { repositories, useAuthStore } from '../../state/stores';
 import { Button, Notice, Text } from '../../ui';
+import { allowMenuMutation } from './menuMutations';
 
 type Status = 'idle' | 'sending' | 'sent' | 'checking' | 'pending';
 
@@ -19,6 +20,7 @@ export function EmailVerificationNotice({ reason }: { reason?: string }) {
   if (emailVerified) return null;
 
   const resend = async () => {
+    if (!allowMenuMutation()) return;
     setStatus('sending');
     setError('');
     try {

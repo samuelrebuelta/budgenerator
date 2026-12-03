@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import '@/shared/platform';
 import { createCatalogStore } from '@bg/app-core/stores/catalog';
 import { bindStore } from '@/shared/lib/bindStore';
+import { applySetupProfile } from '@/entities/profile';
 import * as catalogApi from '../api/firestore';
 import { catalogView, type CatalogView } from './record';
 
@@ -13,7 +14,7 @@ export type {
 } from '@bg/app-core/stores/catalog';
 
 /** Web binding of the shared catalog store (`@bg/app-core`). */
-const catalog = createCatalogStore({ repository: catalogApi });
+const catalog = createCatalogStore({ repository: catalogApi, applySetupProfile });
 
 export const useCatalogStore = bindStore(catalog.store);
 export const resetCatalogStore = catalog.reset;

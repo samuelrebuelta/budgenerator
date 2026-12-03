@@ -40,11 +40,11 @@ export interface ConnectivityPort {
 
 /** Synchronous storage of unsaved drafts for the current app session (budget editor). */
 export interface DraftStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem(key: string): void;
+  getItem(key: string, uid?: string): string | null;
+  setItem(key: string, value: string, uid?: string): void;
+  removeItem(key: string, uid?: string): void;
   /** Keys that start with `prefix`, to drop the drafts of a previous account. */
-  keys(prefix: string): string[];
+  keys(prefix: string, uid?: string): string[];
 }
 
 /** Turns a picked image into the logo data URL stored in the profile (`encodeLogo` budget). */

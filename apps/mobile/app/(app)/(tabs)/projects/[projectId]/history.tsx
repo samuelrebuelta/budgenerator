@@ -2,9 +2,15 @@ import { useMemo } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { calculateProjectProgressHistory } from '@bg/domain/project/history';
+import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
+import { CanonicalProjectSheet } from '../../../../../src/features/projects/CanonicalProjectSheet';
 import { activeConceptCount, formatProjectDate } from '../../../../../src/features/projects/model';
-import { useProjectStore } from '../../../../../src/state/stores';
+import {
+  PENDING_TASK_LABEL,
+  projectWithPendingTasks,
+} from '../../../../../src/features/projects/offlineTasks';
+import { useOfflineTasks } from '../../../../../src/state/stores';
 import { Card, Text } from '../../../../../src/ui';
 
 const CHART_HEIGHT = 160;
@@ -16,22 +22,24 @@ const CHART_HEIGHT = 160;
  */
 export default function ProjectHistorySheet() {
   const { projectId = '' } = useLocalSearchParams<{ projectId: string }>();
-  const project = useProjectStore((state) =>
-    state.activeProject?.id === projectId ? state.activeProject : null,
+  return (
+    <CanonicalProjectSheet projectId={projectId}>
+      {(project) => <ProjectHistory base={project} />}
+    </CanonicalProjectSheet>
   );
+}
+
+function ProjectHistory({ base }: { base: ProjectDetail }) {
+  const ops = useOfflineTasks((state) => state.ops);
+  const projection = useMemo(() => projectWithPendingTasks(base, Object.values(ops)), [base, ops]);
+  const { project } = projection;
   const points = useMemo(
-    () => (project ? calculateProjectProgressHistory(project.workItems, project.mode) : []),
+    () =>
+      calculateProjectProgressHistory(project.workItems, project.mode, {
+        totalAmount: project.totalAmount,
+      }),
     [project],
   );
-
-  if (!project)
-    return (
-      <View style={styles.screen}>
-        <Text tone="muted" style={styles.empty}>
-          Abre el proyecto para ver su evolución.
-        </Text>
-      </View>
-    );
 
   const total = activeConceptCount(project);
   const latest = points.at(-1);
@@ -44,6 +52,11 @@ export default function ProjectHistorySheet() {
       testID="project-history"
     >
       <Text tone="muted">Avance acumulado según la fecha registrada en cada partida.</Text>
+      {projection.pendingTaskKeys.size ? (
+        <Text variant="caption" tone="muted" accessibilityLiveRegion="polite">
+          {PENDING_TASK_LABEL}
+        </Text>
+      ) : null}
       {points.length === 0 || !latest ? (
         <Card style={styles.emptyCard} testID="project-history-empty">
           <Text weight="semibold" style={styles.primary}>
@@ -142,7 +155,6 @@ export default function ProjectHistorySheet() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
   content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
-  empty: { padding: spacing[6], textAlign: 'center' },
   emptyCard: { alignItems: 'center', gap: spacing[1], paddingVertical: spacing[8] },
   primary: { color: colors.primary },
   chartCard: { gap: spacing[2] },

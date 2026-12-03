@@ -1,4 +1,6 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { assertStarterRelease } from './setup-release.cjs';
+import { isBudgetJournalQaBuild } from './budget-journal-qa.cjs';
 
 /**
  * Dynamic Expo config (BG-014 §7.3). `APP_VARIANT` selects the build:
@@ -22,6 +24,8 @@ function readVariant(): AppVariant {
 }
 
 const variant = readVariant();
+const starterSetup = assertStarterRelease(process.env);
+const budgetJournalQa = isBudgetJournalQaBuild(process.env);
 
 const byVariant = {
   development: { name: 'BudGenerator Dev', suffix: '.dev' },
@@ -40,19 +44,25 @@ function firebaseFile(envName: string, devPath: string): string | undefined {
   return variant === 'development' ? devPath : process.env[envName];
 }
 
-const bundleId = `${BASE_ID}${byVariant[variant].suffix}`;
+const bundleId = budgetJournalQa
+  ? `${BASE_ID}.dev.journalqa`
+  : `${BASE_ID}${byVariant[variant].suffix}`;
+const production = bundleId === BASE_ID;
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: byVariant[variant].name,
+  name: budgetJournalQa ? 'BudGenerator Journal QA' : byVariant[variant].name,
   slug: 'budgenerator',
-  scheme: 'budgenerator',
+  scheme: budgetJournalQa ? 'budgenerator-journal-qa' : 'budgenerator',
   version: '0.1.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   userInterfaceStyle: 'light', // No dark mode in v1 (BG-014 exclusions).
-  // EAS Update with a fingerprint runtime: OTA updates never reach an incompatible native build.
+  // Keep the fingerprint for the existing variants; production only runs packaged JavaScript.
   runtimeVersion: { policy: 'fingerprint' },
+  ...(production || starterSetup.mode === 'demo' || budgetJournalQa
+    ? { updates: { enabled: false } }
+    : {}),
   // TODO(BG-014): `updates.url` and `extra.eas.projectId` need the owner's Expo account
   // (`eas init`); without them EAS Build/Update are not linked yet.
   ios: {
@@ -60,7 +70,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: false, // Phone only in v1 (D9).
     googleServicesFile: firebaseFile(
       'GOOGLE_SERVICES_PLIST',
-      './firebase/development/GoogleService-Info.plist',
+      budgetJournalQa
+        ? './firebase/journal-qa/GoogleService-Info.plist'
+        : './firebase/development/GoogleService-Info.plist',
     ),
     // TODO(BG-014): Team ID, push entitlement, App Attest and associated domains need the Apple
     // Developer licence. Universal links: add
@@ -72,7 +84,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: bundleId,
     googleServicesFile: firebaseFile(
       'GOOGLE_SERVICES_JSON',
-      './firebase/development/google-services.json',
+      budgetJournalQa
+        ? './firebase/journal-qa/google-services.json'
+        : './firebase/development/google-services.json',
     ),
     adaptiveIcon: {
       foregroundImage: './assets/images/icon.png',
@@ -83,20 +97,30 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // needs `https://budgenerator.web.app/.well-known/assetlinks.json` with the SHA-256 of the
     // signing certificate (EAS credentials, TODO BG-014); until then Android asks which app opens
     // the link. The `budgenerator://` scheme works without it.
-    intentFilters: [
-      {
-        action: 'VIEW',
-        autoVerify: true,
-        data: [
-          { scheme: 'https', host: 'budgenerator.web.app', pathPrefix: '/profile/solicitudes' },
-        ],
-        category: ['BROWSABLE', 'DEFAULT'],
-      },
-    ],
+    intentFilters:
+      starterSetup.mode === 'demo' || budgetJournalQa
+        ? []
+        : [
+            {
+              action: 'VIEW',
+              autoVerify: true,
+              data: [
+                {
+                  scheme: 'https',
+                  host: 'budgenerator.web.app',
+                  pathPrefix: '/profile/solicitudes',
+                },
+              ],
+              category: ['BROWSABLE', 'DEFAULT'],
+            },
+          ],
   },
   plugins: [
     'expo-router',
-    'expo-dev-client',
+    ...(budgetJournalQa ? ['./plugins/withBudgetJournalQa.js'] : []),
+    ...(production ? ['./plugins/withProductionEmbeddedBundle.js'] : []),
+    ...(starterSetup.mode === 'demo' ? ['./plugins/withSetupDemoLocalTraffic.js'] : []),
+    ...(!production && starterSetup.mode === 'off' ? ['expo-dev-client'] : []),
     [
       'expo-splash-screen',
       { image: './assets/images/splash-icon.png', imageWidth: 112, backgroundColor: '#F5F2EB' },
@@ -128,6 +152,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-secure-store',
     'expo-sharing',
     '@react-native-community/datetimepicker',
+    './plugins/withAndroidMaterial3Theme.js',
     [
       'expo-image-picker',
       {
@@ -138,5 +163,5 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
   ],
   experiments: { typedRoutes: true },
-  extra: { appVariant: variant },
+  extra: { appVariant: variant, starterSetup, ...(budgetJournalQa ? { budgetJournalQa } : {}) },
 });

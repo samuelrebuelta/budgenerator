@@ -11,7 +11,7 @@ import { router } from 'expo-router';
 import { filterLeads, leadIdFromDeepLink, whatsappUrl } from '../src/features/leads/model';
 import { leadRouteFromPushData } from '../src/platform/push';
 import { coordinator, repositories, useAuthStore, useBudgetStore } from '../src/state/stores';
-import { setMockUser } from './helpers';
+import { emitAuthUser, fakeUser, setMockUser } from './helpers';
 import { budgetRecord, user } from '../../../packages/domain/tests/fixtures';
 
 const mocked = <T,>(fn: T) => fn as unknown as jest.Mock;
@@ -249,6 +249,77 @@ describe('enlace profundo /profile/solicitudes', () => {
     expect(await screen.findByTestId('lead-row-l1')).toBeOnTheScreen();
     expect(screen.queryByTestId('leads-unavailable-notice')).toBeNull();
   });
+
+  it('sin sesión conserva returnTo al pasar por login y abre el detalle con la lista debajo tras autenticarse', async () => {
+    const targetLead = lead('lead-1');
+    mocked(repositories.user.fetchUserData).mockResolvedValue(user('ana'));
+    mocked(repositories.budget.fetchBudgets).mockResolvedValue([]);
+    mocked(repositories.quoteEstimator.fetchLeads).mockResolvedValue([targetLead]);
+    mocked(repositories.quoteEstimator.fetchLead).mockImplementation(
+      async (_uid: string, id: string) => (id === 'lead-1' ? targetLead : null),
+    );
+    setMockUser(null);
+    await renderRouter('./app', { initialUrl: '/profile/solicitudes?leadId=lead-1' });
+
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+    expect(screen).toHaveSearchParams({ returnTo: '/profile/solicitudes?leadId=lead-1' });
+    // Navigating between login, reset-password and register preserves returnTo.
+    await fireEvent.press(screen.getByRole('button', { name: '¿Olvidaste tu contraseña?' }));
+    await waitFor(() => expect(screen).toHavePathname('/reset-password'));
+    expect(screen).toHaveSearchParams({
+      email: '',
+      returnTo: '/profile/solicitudes?leadId=lead-1',
+    });
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+    expect(screen).toHaveSearchParams({ returnTo: '/profile/solicitudes?leadId=lead-1' });
+    await fireEvent.press(screen.getByRole('button', { name: '¿No tienes cuenta? Regístrate' }));
+    await waitFor(() => expect(screen).toHavePathname('/register'));
+    expect(screen).toHaveSearchParams({ returnTo: '/profile/solicitudes?leadId=lead-1' });
+    await fireEvent.press(screen.getByRole('button', { name: '¿Ya tienes cuenta? Inicia sesión' }));
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+    expect(screen).toHaveSearchParams({ returnTo: '/profile/solicitudes?leadId=lead-1' });
+
+    await act(async () => emitAuthUser(fakeUser('ana')));
+    await waitFor(() => expect(screen).toHavePathname('/leads/lead-1'));
+    expect(await screen.findByTestId('lead-name')).toHaveTextContent('Lucía Prueba');
+
+    await act(async () => router.back());
+    await waitFor(() => expect(screen).toHavePathname('/leads'));
+    expect(await screen.findByTestId('lead-row-lead-1')).toBeOnTheScreen();
+  });
+
+  it('limpia un returnTo obsoleto al reemplazar por /login sin parámetros', async () => {
+    mocked(repositories.user.fetchUserData).mockResolvedValue(user('ana'));
+    mocked(repositories.budget.fetchBudgets).mockResolvedValue([]);
+    setMockUser(null);
+    await renderRouter('./app', {
+      initialUrl: `/login?returnTo=${encodeURIComponent('/profile/solicitudes?leadId=lead-1')}`,
+    });
+
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+    await act(async () => router.replace('/login'));
+    await waitFor(() => expect(screen).toHavePathname('/login'));
+
+    await act(async () => emitAuthUser(fakeUser('ana')));
+    await waitFor(() => expect(screen).toHavePathname('/budgets'));
+  });
+
+  it.each(['https://evil.com', '//evil.com', '/admin'])(
+    'ignora un returnTo inválido o malicioso (%s) y cae al flujo normal tras autenticarse',
+    async (malicious) => {
+      mocked(repositories.user.fetchUserData).mockResolvedValue(user('ana'));
+      mocked(repositories.budget.fetchBudgets).mockResolvedValue([]);
+      setMockUser(null);
+      await renderRouter('./app', {
+        initialUrl: `/login?returnTo=${encodeURIComponent(malicious)}`,
+      });
+
+      await waitFor(() => expect(screen).toHavePathname('/login'));
+      await act(async () => emitAuthUser(fakeUser('ana')));
+      await waitFor(() => expect(screen).toHavePathname('/budgets'));
+    },
+  );
 });
 
 describe('modelo', () => {

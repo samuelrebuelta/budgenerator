@@ -18,7 +18,7 @@ const legendClass = 'mb-0.5 text-xs font-semibold uppercase tracking-wide text-i
 
 /**
  * Floating member/crew filter over the calendar. A `<details>` keeps it next to the calendar;
- * it closes on a pointer outside its surface (docs/styles-and-responsive.md).
+ * it closes on a pointer outside its surface or Escape while focused within.
  */
 export function ResourceFilterPopover({
   members,
@@ -27,6 +27,7 @@ export function ResourceFilterPopover({
   onChange,
 }: ResourceFilterPopoverProps) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const triggerRef = useRef<HTMLElement>(null);
   const memberOptions = useMemo(
     () => [...members].sort((a, b) => a.name.localeCompare(b.name, 'es')),
     [members],
@@ -53,8 +54,18 @@ export function ResourceFilterPopover({
       ref={ref}
       className="relative z-(--z-dropdown) w-full sm:w-auto"
       data-testid="weekly-resource-filter"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !event.currentTarget.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.open = false;
+        triggerRef.current?.focus();
+      }}
     >
-      <summary className="focus-ring ml-auto flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm font-semibold text-ink-soft shadow-card hover:bg-surface-muted [&::-webkit-details-marker]:hidden">
+      <summary
+        ref={triggerRef}
+        className="focus-ring ml-auto flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm font-semibold text-ink-soft shadow-card hover:bg-surface-muted [&::-webkit-details-marker]:hidden"
+      >
         <ListFilter size={16} aria-hidden="true" />
         <span>Filtrar equipo</span>
         <span className="rounded-full bg-tint px-2 py-0.5 text-xs text-ink-muted">

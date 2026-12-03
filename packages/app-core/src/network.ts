@@ -36,15 +36,29 @@ export const networkStore = createStore<NetworkState>()(() => {
  * Installs the platform connectivity (web: `navigator.onLine`, mobile: NetInfo) and takes its
  * current value as the initial state. Call it once at startup, before the first mutation.
  */
-export function setConnectivityPort(port: ConnectivityPort) {
+export function setConnectivityPort(
+  port: ConnectivityPort,
+  applyInitial = (online: boolean) => networkStore.setState({ online, browserOnline: online }),
+) {
   connectivity = port;
   const online = port.isOnline();
-  if (online !== undefined) networkStore.setState({ online, browserOnline: online });
+  if (online !== undefined) applyInitial(online);
 }
 
-/** Forwards the port's change feed to `setNetworkOnline`; returns the unsubscribe function. */
-export function watchConnectivity(): () => void {
-  return connectivity.subscribe?.((online) => setNetworkOnline(online)) ?? (() => undefined);
+/** Watches the port, using the existing web policy unless the platform supplies its own. */
+export function watchConnectivity(onChange = setNetworkOnline): () => void {
+  return connectivity.subscribe?.(onChange) ?? (() => undefined);
+}
+
+/** Native NetInfo observes the link, not Firebase. A positive report cannot restore the service. */
+export function setNetworkLink(connected: boolean) {
+  networkStore.setState((state) =>
+    connected
+      ? state.browserOnline
+        ? state
+        : { browserOnline: true }
+      : { browserOnline: false, online: false },
+  );
 }
 
 export function setNetworkOnline(online: boolean) {
@@ -63,7 +77,10 @@ export function setNetworkOnline(online: boolean) {
   }
 }
 
-export function markNetworkAvailable(source: 'request' | 'session' = 'request') {
+export function markNetworkAvailable(
+  source: 'request' | 'session' = 'request',
+  { flushPendingWrites = true } = {},
+) {
   const current = networkStore.getState();
   const browserOnline = browserIsOnline();
   if (browserOnline === false || (browserOnline === undefined && !current.browserOnline)) return;
@@ -74,7 +91,7 @@ export function markNetworkAvailable(source: 'request' | 'session' = 'request') 
     ...(recovered ? { recoveryVersion: current.recoveryVersion + 1, recoverySource: source } : {}),
   });
   resetOfflineMutationToast();
-  if (recovered) scheduleFlushWrites();
+  if (recovered && flushPendingWrites) scheduleFlushWrites();
 }
 
 export function completeRecoveryRefresh(recoveryVersion = networkStore.getState().recoveryVersion) {

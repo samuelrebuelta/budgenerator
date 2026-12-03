@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { CheckCircle2, Circle } from 'lucide-react';
 import { resendVerificationEmail, useAuthStore } from '@/entities/auth';
-import { useProfileStore } from '@/entities/profile';
+import { hasLegacyProfileDraft, useProfileStore } from '@/entities/profile';
 import { isValidPrivacyPolicyUrl, publishHostedPrivacyNotice } from '@/entities/quote-estimator';
 import { missingRequirements } from '../model/estimatorSharing';
 import { useEstimatorRequirements } from '../model/useEstimatorRequirements';
 import { toUserMessage } from '@/shared/lib';
-import { Alert, Button, Card, Input } from '@/shared/ui';
+import { Alert, Button, Card, Input, PageLink } from '@/shared/ui';
 
 function Step({
   done,
@@ -44,6 +44,7 @@ export function EstimatorPrerequisites() {
   const email = useAuthStore((state) => state.user?.email ?? '');
   const refreshVerification = useAuthStore((state) => state.refreshVerification);
   const profile = useProfileStore((state) => state.profile);
+  const legacyDraft = useProfileStore(hasLegacyProfileDraft);
   const updateProfile = useProfileStore((state) => state.updateProfile);
   const saveProfile = useProfileStore((state) => state.saveProfile);
   const [name, setName] = useState(profile.name ?? '');
@@ -122,9 +123,19 @@ export function EstimatorPrerequisites() {
           Antes de publicar
         </h2>
         <p className="mt-1 text-sm text-gray-600">
-          {pending === 1 ? 'Te falta 1 paso' : `Te faltan ${pending} pasos`}. Puedes completarlos
-          aquí mismo; lo que configures abajo se guarda mientras tanto.
+          {pending === 1 ? 'Te falta 1 paso' : `Te faltan ${pending} pasos`}.
+          {!legacyDraft &&
+            ' Puedes completarlos aquí mismo; lo que configures abajo se guarda mientras tanto.'}
         </p>
+        {legacyDraft && (!requirements.companyName || !requirements.privacyNotice) && (
+          <Alert tone="warning" className="mt-3">
+            Para guardar los datos de empresa, resuelve el borrador anterior en{' '}
+            <PageLink to="/profile?volver=/estimator" className="font-semibold underline">
+              Mi empresa
+            </PageLink>
+            .
+          </Alert>
+        )}
         <ol className="mt-4 space-y-4">
           <Step done={requirements.emailVerified} title="Email verificado">
             <p className="text-sm text-gray-600">
@@ -153,7 +164,11 @@ export function EstimatorPrerequisites() {
                 placeholder="Reformas García"
                 className="sm:min-w-72"
               />
-              <Button onClick={() => void saveName()} loading={working === 'name'}>
+              <Button
+                onClick={() => void saveName()}
+                loading={working === 'name'}
+                disabled={legacyDraft}
+              >
                 Guardar nombre
               </Button>
             </div>
@@ -171,7 +186,7 @@ export function EstimatorPrerequisites() {
                 className="mt-2"
                 onClick={() => void adoptHostedNotice()}
                 loading={working === 'hosted'}
-                disabled={!requirements.companyName}
+                disabled={!requirements.companyName || legacyDraft}
               >
                 Usar el aviso de BudGenerator
               </Button>
@@ -190,6 +205,7 @@ export function EstimatorPrerequisites() {
                 variant="secondary"
                 onClick={() => void saveOwnPrivacyUrl()}
                 loading={working === 'privacy'}
+                disabled={legacyDraft}
               >
                 Guardar dirección
               </Button>

@@ -9,6 +9,7 @@ import { useProjectStore, resetProjectStore } from '@/entities/project';
 import { resetWorkforceStore } from '@/entities/workforce';
 import { useTemplateStore, resetTemplateStore } from '@/entities/template';
 import { useUserStore, resetUserStore } from '@/entities/user';
+import { setupDataset, webSetup, webSetupCohort } from '@/features/company-setup';
 
 /**
  * Web binding of the shared session coordinator (`@bg/app-core`): which stores reset on an
@@ -23,19 +24,29 @@ const coordinator = createSessionCoordinator<User>({
     resetWorkforceStore();
     resetTemplateStore();
     resetUserStore();
+    webSetup?.reset();
   },
   loadStores: (user) =>
     Promise.all([
       useUserStore.getState().loadUserData(user.uid, user.email ?? ''),
       useBudgetStore.getState().loadBudgets(user.uid),
-      useCatalogStore.getState().loadCatalogs(user.uid, true),
+      loadSessionCatalog(user),
       useProfileStore.getState().loadProfile(user.uid, user.email ?? ''),
       useProjectStore.getState().loadProjects(user.uid, true),
       useTemplateStore.getState().loadTemplates(user.uid),
     ]),
   probe: (user) => useProjectStore.getState().loadProjects(user.uid, true),
   drafts: sessionDraftStorage,
+  clearSetupDraft: webSetup?.clearDraft,
 });
+
+function loadSessionCatalog(user: User) {
+  const catalog = useCatalogStore.getState();
+  if (!setupDataset) return catalog.loadCatalogs(user.uid, true);
+  const cohort = webSetupCohort(user);
+  if (cohort === 'unknown') return catalog.readSetupCatalog(user.uid).catch(() => undefined);
+  return catalog.loadCatalogs(user.uid, true, cohort === 'new' ? 'empty' : 'legacy');
+}
 
 export const useSessionStore = bindStore(coordinator.sessionStore);
 export const { resetSession, loadSession, probeSessionConnection, prepareSignOut } = coordinator;

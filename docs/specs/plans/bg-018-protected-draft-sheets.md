@@ -1,0 +1,23 @@
+# BG-018 · Hojas nativas del borrador protegido BC3 (C2)
+
+Estado: integrado en la candidata para verificación en host. **OFF en runtime**. Sigue al [corte de ruta/reconciliación](bg-018-protected-draft-mobile.md); su manifiesto conserva la evidencia de aquel punto. Arquitectura: `ses_dd2e55b94ffeWKZydA11Bw4Hd0`. Revisión de la ruta inicial: `ses_dd2e55b97ffeMkkcA7TroSbyIo`.
+
+## Tramos
+
+1. Los cuerpos de capítulo, partida y estructura se extrajeron a `features/budgets`. Los wrappers ordinarios conservan el store, `runEdit`, las confirmaciones y la captura de revisión y catálogo de la estructura. El cuerpo sigue haciendo los mismos cálculos y presenta los mismos formularios. Las tres rutas bajo `bc3-draft/` son estáticas: sin una autorización vigente no consultan un puerto ni montan una hoja ordinaria. Los wrappers dinámicos rechazan además el segmento reservado.
+2. La previa de un BC3 sin partidas muestra una alerta accesible y no permite preparar. El guardado exige al menos una partida. Si el CAS o la validación canónica rechazan la cabecera, los campos afectados conservan el valor rechazado en el editor, claramente separado del snapshot. Hasta corregir el cambio o descartarlo, no se puede despachar «Guardar», ni mediante un callback previo. La corrección no publica automáticamente. La edición rechazada sin persistir no es una copia recuperable después de salir del editor o de D3.
+3. La base autoriza explícitamente una hoja estática por un token en memoria, asociado a su destino y a una pantalla concreta del stack. El borrador activo sobrevive al viaje base → hoja autorizada → base sin otro `status`. Los gestos remotos son exclusivos de la base y del periodo de foco que los emitió; la hoja añade su propio foco y el snapshot de registro/catálogo cuando corresponde. Un token no sustituye a la guarda de sesión, revisión/Auth, lectura o borrado. Las hojas comparten operaciones de dominio; el resultado solo reemplaza el registro editable si `draft.edit` confirma el CAS. No se elimina la última partida ni se cierra una hoja por un fallo de persistencia. La raíz confirmada sigue en solo lectura.
+
+Los [parches, huellas y comandos](../../testing-evidence/bg018-c2-editor-sheets/README.md) separan los tres tramos. La evidencia es de Jest y puertos en memoria, no de SDK, Firestore, Rules, disco ni dispositivo. No se modifican el backend, las reglas ni el alta ordinaria; su caso RED después de reiniciar no se considera resuelto.
+
+## Continuación del editor en host
+
+- Un rechazo de cabecera ya no bloquea la consulta. Los valores rechazados permanecen visibles fuera del snapshot, incluso si la respuesta acaba en error o muestra un presupuesto guardado. Solo se puede reaplicar expresamente sobre la copia candidata de la misma identidad (ID y generación) tras consultar y cotejar por CAS. Hasta resolver o descartar los valores, no se puede guardar. La raíz confirmada es de solo lectura y no incorpora esas ediciones.
+- El resumen reutiliza el formulario y los importes de dominio. IVA y ajuste escriben mediante el CAS protegido, sin fallback al store ordinario. Si se cambia el IVA con un ajuste abierto, se conserva el porcentaje y el motivo, se avisa y hay que revisar de nuevo antes de confirmar sobre los importes actuales. La nueva confirmación no reutiliza la anterior ni sobrevive a su foco/sesión. La raíz confirmada no expone callbacks de escritura.
+- Con red conocida como no disponible no se activa una copia en frío ni se prepara, comprueba cuota o congela un envío nuevo. Una copia ya activada conserva la edición local por CAS. El adaptador repite la comprobación justo antes del despacho y no reanuda automáticamente un gesto encolado al reconectar. Solo el iniciador puede retirar su congelación por CAS si sabe que no pudo publicarse y sigue siendo exclusiva. La adopción para cualquier otro despacho marca los mismos bytes en el CAS, sin modificarlos; desde ese momento ningún rechazo local del primer envío permite soltarlos. La marca local debe conservarse en el almacenamiento. Los bytes de un envío que pudo llegar permanecen congelados hasta una consulta/reconciliación explícita.
+- El encoder distingue **7,2 MB UTF-8 y hasta ocho bloques** del documento canónico de los **8 MB** del archivo de entrada. Su rechazo deja la previa o la última copia aceptada intactas; se muestra un motivo sanitizado, no el documento ni datos privados.
+
+## Pendiente antes de habilitar
+
+- No se añadió edición de mediciones ni precios descompuestos.
+- Acreditar el binding autenticado, el contraste transaccional, la barrera de borrado y las Rules de IDs reservados; resolver CAS y borrado D3 del almacenamiento nativo. Validar iOS y Android por separado. Web queda fuera de este tramo.

@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import type { UserData, UserPlan } from '@bg/domain/types';
+import type { BudgetRecord } from '@bg/domain/budget/record';
 import { FREE_BUDGET_LIMIT, getBudgetSlotsUsed } from '@bg/domain/lib/utils';
 import type { UserRepository } from '@bg/firebase-api/user';
 import { isSessionCurrent, sessionRevision, sessionUid } from '../session.js';
@@ -10,6 +11,12 @@ export interface UserState {
   loaded: boolean;
   loadUserData: (uid: string, email: string) => Promise<void>;
   canCreateBudget: () => boolean;
+  noteConfirmedBudgetCount: (uid: string, minimum: number) => void;
+  acknowledgeBudgetCreation: (
+    uid: string,
+    revision: number,
+    receipt: BudgetCreationReceipt,
+  ) => void;
   onBudgetCreated: (uid: string) => Promise<void>;
   // Admin
   allUsers: UserData[];
@@ -17,6 +24,28 @@ export interface UserState {
   loadAllUsers: (force?: boolean) => Promise<void>;
   setUserPlan: (uid: string, plan: UserPlan, premiumExpiresAt?: string) => Promise<void>;
   setPremiumExpiry: (uid: string, premiumExpiresAt: string) => Promise<void>;
+}
+
+/** Without a current root, the immutable receipt only advances the known ordinal. */
+export type BudgetCreationReceipt = Pick<BudgetRecord, 'number'> &
+  Partial<Pick<BudgetRecord, 'id'>>;
+
+function advanceBudgetCount(state: UserState, uid: string, minimum: number, budgetId?: string) {
+  const { userData } = state;
+  if (
+    userData?.uid !== uid ||
+    !Number.isSafeInteger(minimum) ||
+    minimum <= 0 ||
+    userData.totalBudgetsCreated >= minimum
+  )
+    return state;
+  return {
+    userData: {
+      ...userData,
+      totalBudgetsCreated: minimum,
+      ...(budgetId ? { lastCreatedBudgetId: budgetId } : {}),
+    },
+  };
 }
 
 export type UserStoreRepository = Pick<
@@ -68,6 +97,15 @@ export function createUserStore({ repository, takeLegalAcceptance }: UserStoreOp
         if (!premiumExpiresAt || new Date(premiumExpiresAt) > new Date()) return true;
       }
       return getBudgetSlotsUsed(userData.totalBudgetsCreated) < FREE_BUDGET_LIMIT;
+    },
+
+    noteConfirmedBudgetCount: (uid, minimum) => {
+      if (sessionUid() === uid) set((state) => advanceBudgetCount(state, uid, minimum));
+    },
+
+    acknowledgeBudgetCreation: (uid, revision, receipt) => {
+      if (isSessionCurrent(uid, revision))
+        set((state) => advanceBudgetCount(state, uid, receipt.number, receipt.id));
     },
 
     onBudgetCreated: async (uid) => {

@@ -1,5 +1,11 @@
 import { validateConstructionContent, walkNodes } from './invariants.js';
 import {
+  preparePublicPrices,
+  type PriceReviewReceipt,
+  type PriceReviewScope,
+} from './priceColumns.js';
+import { documentTotals } from './projection.js';
+import {
   CONSTRUCTION_SCHEMA_VERSION,
   type ConstructionContent,
   type ConstructionDocument,
@@ -15,9 +21,11 @@ export const MAX_CONTENT_BYTES = CONTENT_CHUNK_BYTES * MAX_CONTENT_CHUNKS;
 export class ContentTooLargeError extends Error {
   constructor(bytes: number) {
     super(
-      `El documento ocupa ${(bytes / 1_000_000).toFixed(1)} MB y supera el máximo de ${(
-        MAX_CONTENT_BYTES / 1_000_000
-      ).toFixed(1)} MB que se puede guardar.`,
+      bytes > MAX_CONTENT_BYTES
+        ? `El documento ocupa ${(bytes / 1_000_000).toFixed(1)} MB y supera el máximo de ${(
+            MAX_CONTENT_BYTES / 1_000_000
+          ).toFixed(1)} MB que se puede guardar.`
+        : `El documento necesita más de ${MAX_CONTENT_CHUNKS} bloques de texto y no se puede guardar.`,
     );
     this.name = 'ContentTooLargeError';
   }
@@ -71,7 +79,9 @@ export function encodeContent(content: ConstructionContent): string[] {
   const text = JSON.stringify(content);
   const bytes = utf8ByteLength(text);
   if (bytes > MAX_CONTENT_BYTES) throw new ContentTooLargeError(bytes);
-  return splitUtf8(text);
+  const chunks = splitUtf8(text);
+  if (chunks.length > MAX_CONTENT_CHUNKS) throw new ContentTooLargeError(bytes);
+  return chunks;
 }
 
 /** Rebuilds and validates content from its chunks. */
@@ -90,22 +100,37 @@ export function decodeContent(chunks: readonly string[]): ConstructionContent {
  * `prices` are replaced by the adjusted unit price the client must see.
  */
 export function toPublicContent(
-  content: ConstructionContent,
-  publicPrice: (conceptId: string) => number | null,
+  document: ConstructionDocument,
+  options: {
+    scope?: PriceReviewScope;
+    review?: PriceReviewReceipt;
+    validate?: (verified: ConstructionDocument) => void;
+  } = {},
 ): ConstructionContent {
+  const content = preparePublicPrices(
+    document,
+    { channel: 'public-link', scope: options.scope },
+    options.review,
+  );
+  options.validate?.(content);
+  const totals = documentTotals(content);
+  if (!totals.valid) throw new Error(totals.issues[0]?.message ?? 'Revisa el presupuesto.');
+  const publicPrices = new Map<string, number>();
+  for (const node of totals.nodes.values())
+    if (!node.chapter) publicPrices.set(node.conceptId, node.adjustedUnitPrice);
   const used = new Set<string>([content.rootConceptId]);
   walkNodes(content.tree, (node) => used.add(node.conceptId));
   const concepts: Record<string, FiebdcConcept> = {};
   for (const id of used) {
     const concept = content.concepts[id];
     if (!concept) continue;
-    const price = publicPrice(id);
+    const price = publicPrices.get(id);
     concepts[id] = {
       id: concept.id,
       code: concept.code,
       unit: concept.unit,
       summary: concept.summary,
-      prices: price === null ? [] : [String(price)],
+      prices: price === undefined ? [] : [String(price)],
       dates: [],
       type: concept.type,
       decomposition: [],
@@ -115,7 +140,7 @@ export function toPublicContent(
   return {
     schemaVersion: CONSTRUCTION_SCHEMA_VERSION,
     kind: content.kind,
-    header: { ...content.header, owner: '', comment: '' },
+    header: { ...content.header, owner: '', comment: '', priceLabels: [] },
     settings: { ...content.settings, sourceRecord: undefined },
     rootConceptId: content.rootConceptId,
     concepts,

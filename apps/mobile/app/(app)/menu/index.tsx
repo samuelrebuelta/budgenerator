@@ -1,10 +1,11 @@
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAuthStore } from '../../../src/state/stores';
 import { ListGroup, ListRow, Screen, Text } from '../../../src/ui';
 import { MENU_SECTIONS } from '../../../src/navigation/menu';
 import { menuOnGlass } from '../../../src/navigation/options';
 
 export default function MenuScreen() {
+  const router = useRouter();
   const email = useAuthStore((state) => state.user?.email ?? '');
   return (
     <Screen edges={['bottom']} transparent={menuOnGlass}>
@@ -19,13 +20,7 @@ export default function MenuScreen() {
             key={section.id}
             title={section.title}
             icon={section.icon}
-            onPress={() =>
-              router.push(
-                section.id === 'account'
-                  ? '/menu/account'
-                  : { pathname: '/menu/[section]', params: { section: section.id } },
-              )
-            }
+            onPress={() => router.push(section.href)}
           />
         ))}
       </ListGroup>

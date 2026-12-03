@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { StyleSheet } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
+import { CanonicalProjectSheet } from '../../../../../src/features/projects/CanonicalProjectSheet';
 import { useProjectMutation } from '../../../../../src/features/projects/mutations';
 import { validateProjectMetadata } from '../../../../../src/features/projects/team';
 import { useProjectStore } from '../../../../../src/state/stores';
@@ -15,19 +17,26 @@ import { Button, Card, Notice, Text, TextField } from '../../../../../src/ui';
  */
 export default function EditProjectSheet() {
   const { projectId = '' } = useLocalSearchParams<{ projectId: string }>();
-  const project = useProjectStore((state) =>
-    state.activeProject?.id === projectId ? state.activeProject : null,
+  return (
+    <CanonicalProjectSheet projectId={projectId}>
+      {(project) => <EditProjectForm key={project.id} project={project} />}
+    </CanonicalProjectSheet>
   );
-  const [title, setTitle] = useState(project?.title ?? '');
-  const [clientName, setClientName] = useState(project?.clientName ?? '');
+}
+
+function EditProjectForm({ project }: { project: ProjectDetail }) {
+  const router = useRouter();
+  const projectId = project.id;
+  const [title, setTitle] = useState(project.title);
+  const [clientName, setClientName] = useState(project.clientName);
   const [validation, setValidation] = useState('');
-  const { busy, error, setError, run } = useProjectMutation();
+  const { busy, error, setError, run } = useProjectMutation(projectId);
 
   const save = () => {
     const message = validateProjectMetadata(title, clientName);
     setValidation(message);
     setError('');
-    if (message || !project) return;
+    if (message) return;
     void run(
       'project:metadata',
       async () => {
@@ -82,7 +91,7 @@ export default function EditProjectSheet() {
       <Button
         label="Guardar cambios"
         fullWidth
-        disabled={!project || !!busy}
+        disabled={!!busy}
         loading={busy === 'project:metadata'}
         onPress={save}
         testID="project-edit-save"

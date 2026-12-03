@@ -82,6 +82,12 @@ Comprobado sobre `57129b7`; no hay que construirlo de nuevo para la app.
 - Reglas / integración: suite de contrato de `@bg/firebase-api` contra emuladores; `pnpm test:rules` sin cambios en el MVP y con casos de Storage si se añaden fotos; `pnpm test:integration` si cambian Functions.
 - E2E: Maestro contra emuladores `demo-*` (login, crear presupuesto, PDF, marcar partida, modo avión, borrar cuenta); checklist manual en dispositivos físicos para push, App Check y compartir.
 
+**Regresión de arranque de Presupuestos (29-11-2026).** Si existen presupuestos pre-BC3, la app indica su número y que siguen guardados pero no se pueden editar. Si todos son anteriores, lo distingue de una cuenta sin presupuestos. No se leen sus fragmentos ni se escribe, migra o borra el legado. Los canónicos inválidos no se omiten silenciosamente. `pnpm test`: 428 pruebas pasadas y 4 omitidas, con regresiones de mediciones y carreras de carga. `pnpm --filter @bg/mobile test --runInBand`: 260/260, con arranque en Jest iOS, reintento de solo lectura y comprobación de que el mensaje principal no muestra texto del error. `pnpm test:rules`: 102/102 con las reglas vigentes en el emulador aislado `demo-cimbra-budget-list`, incluidas denegaciones reales en lista y fragmentos. La validación en iPhone sigue pendiente y no se inspeccionó la cuenta real.
+
+**Regresión D3 (29-11-2026).** En el Android Release anterior, cerrar sesión, ir a Inicio y volver provocó `SIGSEGV` en `MMKV::checkContentChanged`; también se reprodujo al cambiar el tamaño de letra. Jest cubre los callbacks de AppState, la recuperación del borrado tras fallo o reinicio (también entre el despacho RGPD y su respuesta), el reintento de Auth sin repetir el borrado remoto y los residuos MMKV de IDs codificados. `pnpm install --frozen-lockfile` completado con el parche y `pnpm --filter @bg/mobile test --runInBand` pasó 211 pruebas. El criterio de Android Release queda abierto hasta repetir ambas rutas con un APK nuevo, sin que cambie el PID ni aparezca un error fatal; comprobar también que D3 sigue borrando la cuenta.
+
+El borrado RGPD del cliente envía el UID reautenticado: la Function lo compara con el token que finalmente usó el SDK. La garantía depende de publicar primero el [contrato nuevo de `deleteAccount`](../firebase.md#rgpd), no sólo de instalar el cliente nuevo. Un rechazo confirmado antes de mutar cancela el journal local sin cerrar sesión.
+
 ## Plan
 
 Estimación: 18–23 semanas de un desarrollador hasta publicar; beta interna a las 9–12 y MVP con push a las 13–17. Detalle por fase en el [análisis](../analysis/native-app-plan.md#9-roadmap).
@@ -118,6 +124,8 @@ Estimación: 18–23 semanas de un desarrollador hasta publicar; beta interna a 
 - [ ] Abrir la obra en Mapas.
 
 ### Fase 4 — Publicación (1,5–2,5 semanas más revisión)
+
+- **Caso QA del detalle de Proyectos:** con un presupuesto de origen pre-BC3 enlazado, la app deja visible el proyecto y ofrece «Proyecto anterior · solo resumen», sin reconstrucción, edición ni escrituras de negocio. La copia local verificada reabre sin conexión tras reiniciar; una denegación o una revalidación canónica la invalida. Las hojas mutantes verifican el detalle canónico (también la planificación diaria). Verificado con fixture de la forma histórica de `3ce0260`: `pnpm test` (432 pasan, 4 sin fixtures BC3 externos), Jest móvil (275 pasan) y `pnpm test:rules` con Firestore aislado `demo-bg014-project-detail` (104 pasan). Sin validación en iPhone ni confirmación de la causa de la cuenta observada en PRO build 4.
 
 - [ ] Resolver D6 y crear las cuentas de desarrollador.
 - [ ] Revisión legal de los textos con los datos de la app; etiquetas de privacidad y Data Safety.

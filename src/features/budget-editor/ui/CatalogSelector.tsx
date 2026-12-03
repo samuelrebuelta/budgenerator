@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from 'react';
 import { ListPlus, Search, X } from 'lucide-react';
 import { useActiveBudget, useBudgetStore } from '@/entities/budget';
 import { getCatalogContent, searchTariffs, useCatalogView } from '@/entities/catalog';
+import { toUserMessage } from '@/shared/lib';
 import { Modal, Button } from '@/shared/ui';
 import { unitLabel } from '@/shared/types';
 interface CatalogSelectorProps {
@@ -24,6 +25,7 @@ export const CatalogSelector = memo(function CatalogSelector({
   const applyCatalogConcept = useBudgetStore((s) => s.applyCatalogConcept);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [error, setError] = useState('');
   const results = useMemo(() => searchTariffs(partTariffs, query), [partTariffs, query]);
   return (
     <>
@@ -34,6 +36,7 @@ export const CatalogSelector = memo(function CatalogSelector({
         disabled={!partTariffs.length}
         onClick={() => {
           setQuery('');
+          setError('');
           setOpen(true);
         }}
       >
@@ -77,8 +80,12 @@ export const CatalogSelector = memo(function CatalogSelector({
               className="catalog-picker-result"
               onClick={() => {
                 const catalog = getCatalogContent();
-                if (catalog) applyCatalogConcept(taskId, catalog, tariff.id, tariff.partId);
-                setOpen(false);
+                try {
+                  if (catalog) applyCatalogConcept(taskId, catalog, tariff.id, tariff.partId);
+                  setOpen(false);
+                } catch (cause) {
+                  setError(toUserMessage(cause, 'No se ha podido aplicar esta partida.'));
+                }
               }}
             >
               <span>
@@ -96,6 +103,11 @@ export const CatalogSelector = memo(function CatalogSelector({
             </p>
           )}
         </div>
+        {error && (
+          <p className="field-error mt-3" role="alert">
+            {error}
+          </p>
+        )}
       </Modal>
     </>
   );

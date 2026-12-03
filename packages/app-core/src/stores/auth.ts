@@ -36,6 +36,8 @@ export interface AuthStoreRepository<TUser> {
 
 export interface AuthState<TUser> {
   user: TUser | null;
+  /** Optional platform identity captured at observation, before reading claims. */
+  incarnation?: symbol;
   /** From the `admin` custom claim; never from Firestore. */
   isAdmin: boolean;
   emailVerified: boolean;
@@ -52,9 +54,26 @@ export interface AuthState<TUser> {
 /** Auth state over the platform's auth repository; generic over the SDK `User`. */
 export function createAuthStore<TUser extends { emailVerified: boolean }>({
   repository,
+  onIdentity,
+  singleFlightCredentials,
 }: {
   repository: AuthStoreRepository<TUser>;
+  onIdentity?: (user: TUser | null) => symbol;
+  /** One credential replacement at the SDK boundary, for platforms with an identity fence. */
+  singleFlightCredentials?: { pendingMessage: string };
 }) {
+  // `loading` also represents observed Auth and can clear before the SDK promise settles.
+  let credentialRequestPending = false;
+  function beginCredentialRequest(reportPending: (message: string) => void): boolean {
+    if (!singleFlightCredentials) return true;
+    if (credentialRequestPending) {
+      reportPending(singleFlightCredentials.pendingMessage);
+      return false;
+    }
+    credentialRequestPending = true;
+    return true;
+  }
+
   return createStore<AuthState<TUser>>()((set) => ({
     user: null,
     isAdmin: false,
@@ -66,16 +85,26 @@ export function createAuthStore<TUser extends { emailVerified: boolean }>({
       let revision = 0;
       const unsubscribe = repository.onAuthChange((user) => {
         const current = ++revision;
+        const incarnation = onIdentity ? { incarnation: onIdentity(user) } : {};
         if (!user) {
-          set({ user: null, isAdmin: false, emailVerified: false, loading: false });
+          set({ ...incarnation, user: null, isAdmin: false, emailVerified: false, loading: false });
           return;
         }
         void repository.readAdminClaim(user).then((isAdmin) => {
           if (current === revision)
-            set({ user, isAdmin, emailVerified: user.emailVerified, loading: false });
+            set({
+              ...incarnation,
+              user,
+              isAdmin,
+              emailVerified: user.emailVerified,
+              loading: false,
+            });
         });
       });
-      return unsubscribe;
+      return () => {
+        revision++;
+        unsubscribe();
+      };
     },
 
     refreshVerification: async () => {
@@ -85,23 +114,36 @@ export function createAuthStore<TUser extends { emailVerified: boolean }>({
     },
 
     signIn: async (email, password) => {
-      set({ error: null, loading: true });
+      if (!beginCredentialRequest((error) => set({ error }))) return;
       try {
+        set({ error: null, loading: true });
         await repository.signInWithEmail(email, password);
+        if (singleFlightCredentials)
+          set((state) =>
+            state.error === singleFlightCredentials.pendingMessage ? { error: null } : state,
+          );
       } catch (e) {
         set({ error: mapAuthError(e), loading: false });
+      } finally {
+        credentialRequestPending = false;
       }
     },
 
     signUp: async (email, password) => {
-      set({ error: null, loading: true });
+      if (!beginCredentialRequest((error) => set({ error }))) return null;
       try {
+        set({ error: null, loading: true });
         const credential = await repository.signUpWithEmail(email, password);
-        set({ loading: false });
+        set((state) => ({
+          loading: false,
+          ...(state.error === singleFlightCredentials?.pendingMessage && { error: null }),
+        }));
         return credential.user.uid;
       } catch (e) {
         set({ error: mapAuthError(e), loading: false });
         return null;
+      } finally {
+        credentialRequestPending = false;
       }
     },
 

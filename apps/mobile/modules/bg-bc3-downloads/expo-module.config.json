@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.budgenerator.bg018.downloads.DownloadsModule"]
+  }
+}

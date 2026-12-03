@@ -1,17 +1,81 @@
-import { useState, useMemo, useEffect } from 'react';
-import { useAuthStore } from '@/entities/auth';
+import { useState, useMemo, useEffect, type FormEvent } from 'react';
+import { mapAuthError } from '@bg/app-core/stores/auth';
+import { sendPasswordReset, useAuthStore } from '@/entities/auth';
 import { Brand } from '@/shared/ui/Brand';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Button, Input, Modal } from '@/shared/ui';
 import { LogIn, UserPlus, Check, X, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { t } from '@/shared/i18n';
-import { sendPasswordReset } from '@/entities/auth';
 import { markWelcomeTourPending } from '@/features/app-tour/model';
-import { safeNotificationLoginReturnPath } from '@/features/notifications/model/navigation';
+import { readStarterDataset, setupRoutePath } from '@/features/company-setup/dataset';
+import { setupEntry } from '@/features/company-setup/navigation';
+import { notificationPathFromLeadId } from '@/features/notifications/model/navigation';
 import { LegalLinks } from '@/shared/ui/LegalLinks';
-import { markLegalAcceptance } from '@/shared/lib/legal';
+import { markLegalAcceptance, takeLegalAcceptance } from '@/shared/lib/legal';
 
 const MIN_PASSWORD_LENGTH = 8;
+const LOGIN_FALLBACK = '/budgets';
+
+function isAmbiguousLeadIdKey(key: string) {
+  // Detect aliases for rejection only; selection always uses the query parsed once.
+  let candidate = key.replace(/[\t\r\n]/g, '');
+  while (candidate.includes('%')) {
+    try {
+      candidate = decodeURIComponent(candidate).replace(/[\t\r\n]/g, '');
+    } catch {
+      return false;
+    }
+  }
+  return candidate === 'leadId';
+}
+
+function loginReturnPath(state: unknown) {
+  const from = (state as { from?: unknown } | null)?.from;
+  if (!from || typeof from !== 'object') return LOGIN_FALLBACK;
+  const { pathname, search = '', hash = '' } = from as Record<string, unknown>;
+  if (
+    typeof pathname !== 'string' ||
+    !pathname.startsWith('/') ||
+    pathname.startsWith('//') ||
+    pathname.includes('\\') ||
+    typeof search !== 'string' ||
+    (search !== '' && !search.startsWith('?')) ||
+    search.includes('#') ||
+    typeof hash !== 'string' ||
+    (hash !== '' && !hash.startsWith('#'))
+  ) {
+    return LOGIN_FALLBACK;
+  }
+
+  const path = `${pathname}${search}${hash}`;
+  const origin = 'https://budgenerator.invalid';
+  try {
+    const url = new URL(path, origin);
+    if (url.origin !== origin || url.pathname !== pathname) return LOGIN_FALLBACK;
+    const route = decodeURI(pathname).replace(/\/+$/, '').toLowerCase();
+    if (route === '/login') return LOGIN_FALLBACK;
+    // Keep the demo route literal out of starter-off bundles.
+    if (route.slice(1) === 'setup') {
+      if (!setupRoutePath) return LOGIN_FALLBACK;
+      const { mode, returnTo } = setupEntry(search);
+      if (mode === 'onboarding') return setupRoutePath;
+      return `${setupRoutePath}?mode=manual${returnTo === LOGIN_FALLBACK ? '' : `&from=${returnTo.slice(1)}`}`;
+    }
+    if (route === '/profile/solicitudes') {
+      // Match the page's query parser, without imposing the push link's canonical URL.
+      const params = new URLSearchParams(search);
+      const invalid = params.has('leadId')
+        ? params.size !== 1 || !notificationPathFromLeadId(params.get('leadId'))
+        : [...params.keys()].some(isAmbiguousLeadIdKey);
+      if (invalid) {
+        return LOGIN_FALLBACK;
+      }
+    }
+    return path;
+  } catch {
+    return LOGIN_FALLBACK;
+  }
+}
 
 function usePasswordStrength(password: string) {
   return useMemo(() => {
@@ -37,16 +101,8 @@ export function LoginPage() {
   const clearError = useAuthStore((s) => s.clearError);
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
-  const location = useLocation();
-  const locationState = location.state as {
-    from?: { pathname?: unknown; search?: unknown; hash?: unknown };
-  } | null;
-  const from = locationState?.from;
-  const requestedPath =
-    typeof from?.pathname === 'string'
-      ? `${from.pathname}${typeof from.search === 'string' ? from.search : ''}${typeof from.hash === 'string' ? from.hash : ''}`
-      : null;
-  const returnPath = safeNotificationLoginReturnPath(requestedPath) ?? '/budgets';
+  const { state } = useLocation();
+  const returnPath = loginReturnPath(state);
   const { checks, score } = usePasswordStrength(password);
   const allChecksMet = score === checks.length;
   const [showReset, setShowReset] = useState(false);
@@ -61,13 +117,15 @@ export function LoginPage() {
     if (user) navigate(returnPath, { replace: true });
   }, [user, navigate, returnPath]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (isRegister && (!allChecksMet || !acceptedTerms)) return;
+    if (loading || (isRegister && (!allChecksMet || !acceptedTerms))) return;
     if (isRegister) {
       markLegalAcceptance();
       const uid = await signUp(email, password);
-      if (uid) markWelcomeTourPending(uid);
+      if (!uid) takeLegalAcceptance();
+      // The demo assistant replaces the initial tour; releases with setup off retain it.
+      else if (!readStarterDataset()) markWelcomeTourPending(uid);
     } else {
       await signIn(email, password);
     }
@@ -78,14 +136,16 @@ export function LoginPage() {
     clearError();
   };
 
-  const handleResetPassword = async () => {
+  const handleResetPassword = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (resetLoading) return;
     setResetError(null);
     setResetLoading(true);
     try {
       await sendPasswordReset(resetEmail);
       setResetSent(true);
-    } catch (e) {
-      setResetError((e as Error).message);
+    } catch (error) {
+      setResetError(mapAuthError(error));
     } finally {
       setResetLoading(false);
     }
@@ -223,7 +283,7 @@ export function LoginPage() {
               )}
 
               {error && (
-                <Alert tone="danger" plain role="none">
+                <Alert tone="danger" plain>
                   {error}
                 </Alert>
               )}
@@ -261,14 +321,18 @@ export function LoginPage() {
           <LegalLinks className="mt-6 justify-center" />
         </div>
       </main>
-      <Modal open={showReset} onClose={() => setShowReset(false)}>
+      <Modal
+        open={showReset}
+        onClose={() => setShowReset(false)}
+        title={t('login.resetPasswordTitle')}
+      >
         <h3 className="text-lg font-semibold text-gray-900 mb-2">
-          <KeyRound size={18} className="inline mr-2" />
+          <KeyRound size={18} className="inline mr-2" aria-hidden="true" />
           {t('login.resetPasswordTitle')}
         </h3>
         {resetSent ? (
           <div>
-            <Alert tone="success" plain role="none" className="mb-2">
+            <Alert tone="success" plain className="mb-2">
               {t('login.resetPasswordSent')}
             </Alert>
             <Alert tone="warning" plain role="none" className="mb-4">
@@ -281,8 +345,11 @@ export function LoginPage() {
             </div>
           </div>
         ) : (
-          <div>
+          <form onSubmit={handleResetPassword}>
             <p className="text-sm text-gray-600 mb-4">{t('login.resetPasswordMessage')}</p>
+            <label htmlFor="resetEmail" className="mb-1 block text-sm font-medium text-gray-700">
+              {t('login.email')}
+            </label>
             <Input
               id="resetEmail"
               type="email"
@@ -290,21 +357,22 @@ export function LoginPage() {
               onChange={(e) => setResetEmail(e.target.value)}
               placeholder={t('login.emailPlaceholder')}
               required
+              autoComplete="email"
             />
             {resetError && (
-              <Alert tone="danger" plain role="none" className="mt-2">
+              <Alert tone="danger" plain className="mt-2">
                 {resetError}
               </Alert>
             )}
             <div className="flex items-center justify-end gap-3 mt-4">
-              <Button variant="secondary" onClick={() => setShowReset(false)}>
+              <Button type="button" variant="secondary" onClick={() => setShowReset(false)}>
                 {t('common.cancel')}
               </Button>
-              <Button onClick={handleResetPassword} disabled={!resetEmail} loading={resetLoading}>
+              <Button type="submit" disabled={!resetEmail} loading={resetLoading}>
                 {resetLoading ? t('common.loading') : t('login.resetPasswordButton')}
               </Button>
             </div>
-          </div>
+          </form>
         )}
       </Modal>
     </div>

@@ -1,4 +1,5 @@
 import { NativeTabs } from 'expo-router/native-tabs';
+import { sessionRevision } from '@bg/app-core/session';
 import { colors } from '@bg/ui-tokens';
 import { saveLastTab } from '../../../src/navigation/lastTab';
 import { TAB_SCREENS } from '../../../src/navigation/tabs';
@@ -12,6 +13,7 @@ import { fontFamily, systemColors } from '../../../src/ui';
  */
 export default function TabsLayout() {
   const { uid } = useSession();
+  const revision = sessionRevision();
   return (
     <NativeTabs
       tintColor={colors.primary}
@@ -26,7 +28,7 @@ export default function TabsLayout() {
       indicatorColor={systemColors.secondaryContainer}
       rippleColor={systemColors.ripple}
       labelVisibilityMode="labeled"
-      screenListeners={({ route }) => ({ focus: () => saveLastTab(uid, route.name) })}
+      screenListeners={({ route }) => ({ focus: () => saveLastTab(uid, route.name, revision) })}
     >
       {TAB_SCREENS.map((tab) => (
         <NativeTabs.Trigger key={tab.name} name={tab.name} testID={`tab-${tab.name}`}>

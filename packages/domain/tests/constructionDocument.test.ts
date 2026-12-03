@@ -4,12 +4,18 @@ import {
   addItem,
   calculateConstructionTotals,
   cloneAsKind,
+  ContentTooLargeError,
+  contentOf,
+  copyConcept,
+  createConcept,
   createEmptyDocument,
   decodeContent,
   encodeContent,
   evaluateMeasurementExpression,
   formatDecimal,
+  MAX_CONTENT_BYTES,
   measurementLinesTotal,
+  mergeIntoCatalog,
   projectWorkItems,
   removeNode,
   roundTo,
@@ -22,6 +28,116 @@ import {
   type ConstructionDocument,
 } from '../src/construction-document/index';
 import { sampleDocument } from './fixtures';
+
+describe('canonical concept references', () => {
+  it.each(['constructor', '__proto__'])(
+    'rejects inherited %s for the root, tree and decomposition',
+    (id) => {
+      const document = createEmptyDocument('budget');
+      document.rootConceptId = id;
+      document.concepts.c0!.decomposition = [{ conceptId: id, factor: '1', yield: '1' }];
+      document.tree = [{ id: 'item', conceptId: id, factor: '1', quantity: '1', children: [] }];
+      const content = contentOf(document);
+      expect(validateConstructionContent(content).map((issue) => issue.code)).toEqual([
+        'unknown-concept-reference',
+        'missing-root',
+        'unknown-concept-reference',
+      ]);
+      expect(() => encodeContent(content)).toThrow(/concepto inexistente/);
+      expect(() => decodeContent([JSON.stringify(content)])).toThrow(/concepto inexistente/);
+    },
+  );
+
+  it.each(['constructor', '__proto__'])(
+    'preserves %s when it is a valid own concept record',
+    (id) => {
+      const document = createEmptyDocument('budget');
+      document.concepts = { ...document.concepts, [id]: createConcept(id, 'OWN') };
+      document.concepts.c0!.decomposition = [{ conceptId: id, factor: '1', yield: '1' }];
+      document.tree = [{ id: 'item', conceptId: id, factor: '1', quantity: '1', children: [] }];
+      const content = contentOf(document);
+      expect(validateConstructionContent(content)).toEqual([]);
+      expect(decodeContent(encodeContent(content))).toEqual(content);
+
+      document.concepts[id]!.id = 'wrong-id';
+      expect(() => encodeContent(content)).toThrow(/identificador interno/);
+    },
+  );
+});
+
+it('rejects a ninth UTF-8 chunk even at the total byte limit', () => {
+  const content = contentOf(createEmptyDocument('catalog'));
+  const empty = JSON.stringify(content);
+  const prefixBytes = Buffer.byteLength(empty.split('"comment":"')[0] + '"comment":"');
+  const pad = (5 - (prefixBytes % 4)) % 4;
+  const remaining = MAX_CONTENT_BYTES - Buffer.byteLength(empty) - pad;
+  content.header.comment =
+    'a'.repeat(pad) + '😀'.repeat(Math.floor(remaining / 4)) + 'a'.repeat(remaining % 4);
+  const text = JSON.stringify(content);
+  expect(Buffer.byteLength(text)).toBe(MAX_CONTENT_BYTES);
+  expect(splitUtf8(text)).toHaveLength(9);
+  expect(() => encodeContent(content)).toThrow(ContentTooLargeError);
+
+  content.header.comment = 'a'.repeat(MAX_CONTENT_BYTES - Buffer.byteLength(empty));
+  expect(encodeContent(content)).toHaveLength(8);
+});
+
+describe('price provenance across documents', () => {
+  const legacyCatalog = () => {
+    const source = sampleDocument('catalog');
+    source.header.priceLabels = ['COSTO', 'VENTA'];
+    const id = source.tree[0]!.children[0]!.conceptId;
+    delete source.concepts[id]!.priceLabels;
+    delete source.concepts[id]!.priceEvidence;
+    Object.assign(source.concepts[id]!, {
+      prices: ['987654.32', '18'],
+      cost: '987654.32',
+      decomposition: [
+        { conceptId: 'c99', factor: '1', yield: '1' },
+        { conceptId: 'c99', factor: '1', yield: '2' },
+      ],
+    });
+    source.concepts.c99 = createConcept('c99', 'COMP', {
+      prices: ['0', '18'],
+      dates: ['01012026', '02022026'],
+    });
+    return { source, id };
+  };
+
+  it('rejects a labelled legacy item and its shared component before copying or merging', () => {
+    const { source, id } = legacyCatalog();
+    const original = structuredClone(source);
+    const target = createEmptyDocument('catalog');
+    expect(() => copyConcept(target, source, id)).toThrow(/revisa el precio/i);
+    expect(() => mergeIntoCatalog(target, source)).toThrow(/revisa el precio/i);
+    expect(source).toEqual(original);
+  });
+
+  it('does not borrow destination labels to copy unknown prices', () => {
+    const { source, id } = legacyCatalog();
+    const target = createEmptyDocument('catalog');
+    target.header.priceLabels = ['VENTA', 'COSTE'];
+    source.header.priceLabels = [];
+    expect(() => copyConcept(target, source, id)).toThrow(/revisa el precio o reimporta/i);
+    expect(() => mergeIntoCatalog(target, source)).toThrow(/revisa el precio o reimporta/i);
+  });
+
+  it('lets an explicit price repair a legacy vector without relabelling its old values', () => {
+    const document = sampleDocument('budget');
+    const node = document.tree[0]!.children[0]!;
+    const concept = document.concepts[node.conceptId]!;
+    delete concept.priceLabels;
+    delete concept.priceEvidence;
+    Object.assign(concept, { prices: ['987654.32', '25'], cost: '987654.32', dates: ['01012026'] });
+    const edited = updateItem(document, node.id, { price: 25 });
+    expect(edited.concepts[node.conceptId]).toMatchObject({
+      prices: ['25'],
+      dates: [],
+      cost: '987654.32',
+    });
+    expect(document.concepts[node.conceptId]!.prices).toEqual(['987654.32', '25']);
+  });
+});
 
 describe('decimal policy', () => {
   it('rounds half away from zero without binary noise', () => {

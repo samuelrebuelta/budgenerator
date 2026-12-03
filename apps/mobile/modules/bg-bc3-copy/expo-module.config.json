@@ -1,0 +1,7 @@
+{
+  "platforms": ["ios"],
+  "apple": {
+    "modules": ["BgBc3CopyModule"],
+    "podspecPath": "ios/BgBc3Copy.podspec"
+  }
+}

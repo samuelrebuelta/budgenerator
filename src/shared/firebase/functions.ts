@@ -5,7 +5,7 @@ import {
   type Functions,
 } from 'firebase/functions';
 import type { FunctionsPort } from '@bg/firebase-api/functionsPort';
-import { firebaseApp, useFirebaseEmulators } from './app';
+import { firebaseApp, useFirebaseEmulators, webFirebaseEmulatorEndpoints } from './app';
 
 /** Must match `FUNCTION_REGION` in functions/src/core/config.ts (same region as Firestore). */
 export const FUNCTIONS_REGION =
@@ -16,8 +16,8 @@ function createFunctions(): Functions {
   if (useFirebaseEmulators)
     connectFunctionsEmulator(
       functions,
-      '127.0.0.1',
-      Number(import.meta.env.VITE_FIREBASE_FUNCTIONS_EMULATOR_PORT ?? 5101),
+      webFirebaseEmulatorEndpoints.functionsHost,
+      Number(webFirebaseEmulatorEndpoints.functionsPort),
     );
   return functions;
 }
