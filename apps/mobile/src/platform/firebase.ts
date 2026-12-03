@@ -84,7 +84,8 @@ export function savePilotRuntimeFailure(): string | null {
   if (appVariant !== 'production') return 'variant';
   if (Constants.expoConfig?.updates?.enabled !== false) return 'updates';
   if (Constants.expoConfig?.hostUri) return 'host';
-  if (connected) return 'emulator';
+  // `connected` only means initFirebase ran; the emulator binding is what must be absent.
+  if (boundEmulatorHost !== undefined) return 'emulator';
   if (getApp().options.projectId !== 'budgenerator') return 'project';
   if (!hasEmbeddedJavaScript()) return 'script';
   return null;

@@ -97,6 +97,46 @@ describe('BG-018 cuenta admitida por un build piloto', () => {
     expect(firebase.savePilotUid()).toBe(valid.uid);
   });
 
+  it('el Release empaquetado de producción abre el piloto después de initFirebase', () => {
+    const dev = (globalThis as { __DEV__?: boolean }).__DEV__;
+    (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+    try {
+      jest.isolateModules(() => {
+        jest.doMock('expo-constants', () => ({
+          __esModule: true,
+          default: {
+            expoConfig: {
+              updates: { enabled: false },
+              extra: { appVariant: 'production', bg018SavePilot: valid },
+            },
+          },
+        }));
+        jest.doMock('@react-native-firebase/app', () => ({
+          getApp: () => ({ options: { projectId: 'budgenerator' } }),
+        }));
+        const rn = require('react-native') as typeof import('react-native');
+        jest.replaceProperty(rn.Platform, 'OS', 'android');
+        jest.spyOn(rn.TurboModuleRegistry, 'get').mockReturnValue({
+          getConstants: () => ({ scriptURL: 'assets://index.android.bundle' }),
+        } as never);
+        const firebase = require('../src/platform/firebase') as Firebase;
+        // Platform and the native registry are this isolated registry's: assert inside it.
+        expect(firebase.savePilotRuntimeFailure()).toBeNull();
+        firebase.initFirebase();
+        expect(firebase.savePilotRuntimeFailure()).toBeNull();
+        expect(firebase.ordinaryCreationMode()).toBe('pilot');
+        expect(firebase.savePilotUid()).toBe(valid.uid);
+      });
+    } finally {
+      (globalThis as { __DEV__?: boolean }).__DEV__ = dev;
+      // Back to the global mock of tests/setup.ts for the following tests.
+      jest.doMock('@react-native-firebase/app', () => ({
+        getApp: () => ({ options: { projectId: 'demo-budgenerator' } }),
+      }));
+      jest.restoreAllMocks();
+    }
+  });
+
   it('un descriptor ilegible no admite ninguna cuenta', () => {
     const firebase = withPilot({ invalid: true });
     expect(firebase.ordinaryCreationMode()).toBe('blocked');
