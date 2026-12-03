@@ -116,6 +116,9 @@ function SetupAccessGate({
   );
 }
 
+/** Last account the guard admitted: a return path is only offered back to that same account. */
+let lastAdmittedUid: string | null = null;
+
 export function AuthGuard({
   children,
   variant = 'shell',
@@ -131,8 +134,13 @@ export function AuthGuard({
   const online = useNetworkStore((state) => state.online);
   const setupStatus = useProfileStore((state) => state.profile.setup?.status);
   const [shellCheckedRevision, setShellCheckedRevision] = useState<number | null>(null);
+  const uid = user?.uid ?? null;
+  useEffect(() => {
+    if (uid) lastAdmittedUid = uid;
+  }, [uid]);
   if (loading) return online ? <LoadingScreen /> : <OfflineRestoreStatus />;
-  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (!user)
+    return <Navigate to="/login" state={{ from: location, uid: lastAdmittedUid }} replace />;
   // Only saved-budget consultation can bypass an unresolved workspace; the editor stays gated.
   const directConsultation =
     budgetConsultationEnabled && variant === 'shell' && online && !!budgetId && budgetId !== 'new';

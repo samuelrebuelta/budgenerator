@@ -3175,8 +3175,11 @@ test('legacy price review cancels or confirms BC3 and public link separately', a
       if (lookupStarted) await lookupFinished;
       await page.unroute(lookup);
     }
+    // Either fail-closed check may win the race: the review's or the publish transaction's.
     await expect(
-      page.getByRole('alert').filter({ hasText: /documento o la sesión ha cambiado/i }),
+      page.getByRole('alert').filter({
+        hasText: /(documento o la sesión|El presupuesto) ha cambiado/i,
+      }),
     ).toBeVisible();
     expect(await shares()).toHaveLength(0);
 

@@ -29,9 +29,11 @@ function isAmbiguousLeadIdKey(key: string) {
   return candidate === 'leadId';
 }
 
-function loginReturnPath(state: unknown) {
-  const from = (state as { from?: unknown } | null)?.from;
+function loginReturnPath(state: unknown, uid: string | undefined) {
+  const { from, uid: previousUid } = (state as { from?: unknown; uid?: unknown } | null) ?? {};
   if (!from || typeof from !== 'object') return LOGIN_FALLBACK;
+  // A route left by a signed-out account is never reopened for another one.
+  if (typeof previousUid === 'string' && previousUid !== uid) return LOGIN_FALLBACK;
   const { pathname, search = '', hash = '' } = from as Record<string, unknown>;
   if (
     typeof pathname !== 'string' ||
@@ -102,7 +104,7 @@ export function LoginPage() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const { state } = useLocation();
-  const returnPath = loginReturnPath(state);
+  const returnPath = loginReturnPath(state, user?.uid);
   const { checks, score } = usePasswordStrength(password);
   const allChecksMet = score === checks.length;
   const [showReset, setShowReset] = useState(false);

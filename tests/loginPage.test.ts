@@ -78,7 +78,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function openLogin(from?: unknown) {
+async function openLogin(from?: unknown, uid?: string | null) {
   const { LoginPage } = await import('@/pages/login');
   const destination = () => createElement('main', null, 'Destino');
   const result = createMemoryRouter(
@@ -86,7 +86,14 @@ async function openLogin(from?: unknown) {
       { path: '/login', Component: LoginPage },
       { path: '*', Component: destination },
     ],
-    { initialEntries: [{ pathname: '/login', state: from === undefined ? null : { from } }] },
+    {
+      initialEntries: [
+        {
+          pathname: '/login',
+          state: from === undefined ? null : uid === undefined ? { from } : { from, uid },
+        },
+      ],
+    },
   );
   router = result;
   await act(async () => root.render(createElement(RouterProvider, { router: result })));
@@ -156,6 +163,17 @@ describe('LoginPage', () => {
       hash: '#detalle',
     });
     expect(activeRouter.state.historyAction).toBe('REPLACE');
+  });
+
+  it.each([
+    ['la misma cuenta', account.uid, '/catalog'],
+    ['un enlace sin cuenta previa', null, '/catalog'],
+    ['otra cuenta', 'otra-cuenta', '/budgets'],
+  ])('tras cerrar sesión, solo vuelve a la ruta previa con %s', async (_label, uid, expected) => {
+    const activeRouter = await openLogin({ pathname: '/catalog' }, uid);
+    await fillCredentials();
+    await act(async () => button(t('login.enter')).click());
+    expect(activeRouter.state.location.pathname).toBe(expected);
   });
 
   it.each([

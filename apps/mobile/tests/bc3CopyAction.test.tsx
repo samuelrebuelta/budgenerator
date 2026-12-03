@@ -286,7 +286,6 @@ const shared = 'Copia BC3 lista para compartir';
 jest.mock('expo-crypto', () => ({
   ...jest.requireActual('expo-crypto'),
   digest: async (_algorithm: string, data: Uint8Array) =>
-     
     Uint8Array.from(require('node:crypto').createHash('sha256').update(data).digest()).buffer,
 }));
 
@@ -335,7 +334,7 @@ it.each(routes)(
     expect(native.prepare).toHaveBeenCalledTimes(1);
     const [basename, bytes, digest] = native.prepare.mock.calls[0]!;
     expect(basename).toMatch(/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,99}\.bc3$/);
-     
+
     const expected = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
     expect(digest).toBe(expected);
     expect(String.fromCharCode(...bytes)).not.toMatch(/764321|COSTE/);
