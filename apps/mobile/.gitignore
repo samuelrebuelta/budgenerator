@@ -18,3 +18,7 @@ dist/
 /firebase/production/
 /google-services.json
 /GoogleService-Info.plist
+
+# Local native module build outputs (Gradle/CMake) from a Release build.
+/modules/*/android/build/
+/modules/*/android/.cxx/

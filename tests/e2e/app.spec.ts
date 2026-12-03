@@ -3183,6 +3183,20 @@ test('legacy price review cancels or confirms BC3 and public link separately', a
     ).toBeVisible();
     expect(await shares()).toHaveLength(0);
 
+    // The retry must review the edited revision: wait until the edit is stored, not just typed.
+    const stored = async () => {
+      let text = '';
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const [head, content] = await Promise.all([
+          getDoc(doc(ctx.firestore(), path)),
+          getDoc(doc(ctx.firestore(), `${path}/content/0`)),
+        ]);
+        text = JSON.stringify([head.data(), content.data()]);
+      });
+      return text.includes('Cliente editado durante la revisión');
+    };
+    await expect.poll(stored, { timeout: 15_000 }).toBe(true);
+
     await context.grantPermissions(['clipboard-write']);
     await shareButton.click();
     await checkbox.check();
