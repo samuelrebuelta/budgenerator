@@ -1,0 +1,8 @@
+{
+  "platforms": ["ios", "android"],
+  "apple": {
+    "modules": ["BgReceiptRuntimeModule"],
+    "podspecPath": "ios/BgReceiptRuntime.podspec"
+  },
+  "android": { "modules": ["com.budgenerator.bg019.receipts.BgReceiptRuntimeModule"] }
+}

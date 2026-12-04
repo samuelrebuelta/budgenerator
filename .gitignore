@@ -44,6 +44,9 @@ firebase.local*.json
 # Intermediate PDF QA
 tmp/
 
+# Locally generated BG-015 demo illustrations (scripts/build-trade-images.mjs)
+/apps/mobile/assets/trades/*.png
+
 # Claude Code (local)
 .claude/worktrees/
 .claude/settings.local.json

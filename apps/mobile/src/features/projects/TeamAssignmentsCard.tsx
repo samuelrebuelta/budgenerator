@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { reportNetworkUnavailable } from '@bg/app-core/network';
 import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, radii, spacing } from '@bg/ui-tokens';
@@ -26,6 +26,7 @@ export function TeamAssignmentsCard({
   busy: string | null;
   onRemove: (assignmentId: string) => void;
 }) {
+  const router = useRouter();
   const { uid } = useSession();
   const online = useNetworkStore((state) => state.online);
   const browserOnline = useNetworkStore((state) => state.browserOnline);

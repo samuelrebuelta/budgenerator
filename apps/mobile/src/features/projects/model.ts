@@ -1,6 +1,6 @@
-import { dateFromKey, money, toDateKey } from '@bg/domain';
-import { getProjectLocalDateKey } from '@bg/domain/project/history';
+import { formatNumber, money, toDateKey } from '@bg/domain';
 import type { Project, ProjectDetail, ProjectStatus } from '@bg/domain/project/types';
+export { formatCompactDate, formatLongDate as formatProjectDate } from '../../ui/dateFormat';
 
 /** Labels of the web's `ProjectStatusTag`. */
 export const STATUS_LABELS: Record<ProjectStatus, string> = {
@@ -53,24 +53,6 @@ export function filterProjects(
   );
 }
 
-/** «14 de noviembre de 2026» for an ISO timestamp or a `YYYY-MM-DD` key (web `dateLabel`). */
-export function formatProjectDate(value: string) {
-  try {
-    return dateFromKey(getProjectLocalDateKey(value)).toLocaleDateString('es-ES', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-  } catch {
-    return 'Sin fecha';
-  }
-}
-
-/** «14 nov» for the completion chips (web `compactDateLabel`). */
-export function formatCompactDate(dateKey: string) {
-  return dateFromKey(dateKey).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
-}
-
 /** Active supplements with VAT (the detail's «Suplementos activos»), rounded by `@bg/domain`. */
 export function activeSupplementsTotal(project: Project) {
   return money((project.supplementsSubtotal ?? 0) + (project.supplementsIva ?? 0));
@@ -84,3 +66,11 @@ export function activeConceptCount(project: Pick<ProjectDetail, 'workItems'>) {
 }
 
 export const todayDateKey = () => toDateKey(new Date());
+
+/** Format validated integer cents without converting their fractional part to a float. */
+export function formatProjectPaymentCents(cents: number): string {
+  const absolute = BigInt(Math.abs(cents));
+  const euros = formatNumber(Number(absolute / 100n));
+  const fraction = String(absolute % 100n).padStart(2, '0');
+  return `${cents < 0 ? '-' : ''}${euros},${fraction}\u00a0€`;
+}

@@ -1,0 +1,1132 @@
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/_layout.tsx b/apps/mobile/app/(app)/(tabs)/budgets/_layout.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/_layout.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/_layout.tsx
+@@ -1,4 +1,9 @@
++import { useState } from 'react';
+ import { Stack } from 'expo-router';
++import {
++  createProtectedSheetScope,
++  ProtectedSheetScope,
++} from '../../../../src/features/budgets/protectedSheetScope';
+ import { detailOptions, sheetOptions, tabRootOptions } from '../../../../src/navigation/options';
+ 
+ // Keep the list below a detail when opening this stack from another tab with `withAnchor`.
+@@ -9,14 +14,23 @@
+  * the editor's sheets (item, chapter, guided structure) as native sheets over the editor.
+  */
+ export default function PresupuestosLayout() {
++  const [protectedSheets] = useState(createProtectedSheetScope);
+   return (
+-    <Stack>
+-      <Stack.Screen name="index" options={tabRootOptions('Presupuestos')} />
+-      <Stack.Screen name="bc3-draft" options={detailOptions('Borrador protegido BC3')} />
+-      <Stack.Screen name="[budgetId]/index" options={detailOptions('Presupuesto')} />
+-      <Stack.Screen name="[budgetId]/item" options={sheetOptions('Partida', [0.75, 1])} />
+-      <Stack.Screen name="[budgetId]/chapter" options={sheetOptions('Capítulo', [0.6, 1])} />
+-      <Stack.Screen name="[budgetId]/structure" options={sheetOptions('Crear paso a paso', [1])} />
+-    </Stack>
++    <ProtectedSheetScope.Provider value={protectedSheets}>
++      <Stack>
++        <Stack.Screen name="index" options={tabRootOptions('Presupuestos')} />
++        <Stack.Screen name="bc3-draft" options={detailOptions('Borrador protegido BC3')} />
++        <Stack.Screen name="[budgetId]/index" options={detailOptions('Presupuesto')} />
++        <Stack.Screen name="[budgetId]/item" options={sheetOptions('Partida', [0.75, 1])} />
++        <Stack.Screen name="[budgetId]/chapter" options={sheetOptions('Capítulo', [0.6, 1])} />
++        <Stack.Screen
++          name="[budgetId]/structure"
++          options={sheetOptions('Crear paso a paso', [1])}
++        />
++        <Stack.Screen name="bc3-draft/item" options={sheetOptions('Partida', [0.75, 1])} />
++        <Stack.Screen name="bc3-draft/chapter" options={sheetOptions('Capítulo', [0.6, 1])} />
++        <Stack.Screen name="bc3-draft/structure" options={sheetOptions('Crear paso a paso', [1])} />
++      </Stack>
++    </ProtectedSheetScope.Provider>
+   );
+ }
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx
+@@ -1 +1,5 @@
+-export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
++import { ProtectedBudgetSheet } from '../../../../../src/features/budgets/ProtectedBudgetSheet';
++
++export default function ProtectedChapterRoute() {
++  return <ProtectedBudgetSheet kind="chapter" />;
++}
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx
+@@ -1 +1,5 @@
+-export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
++import { ProtectedBudgetSheet } from '../../../../../src/features/budgets/ProtectedBudgetSheet';
++
++export default function ProtectedItemRoute() {
++  return <ProtectedBudgetSheet kind="item" />;
++}
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx
+@@ -1 +1,5 @@
+-export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
++import { ProtectedBudgetSheet } from '../../../../../src/features/budgets/ProtectedBudgetSheet';
++
++export default function ProtectedStructureRoute() {
++  return <ProtectedBudgetSheet kind="structure" />;
++}
+diff --git a/apps/mobile/src/features/budgets/BudgetEditor.tsx b/apps/mobile/src/features/budgets/BudgetEditor.tsx
+--- a/apps/mobile/src/features/budgets/BudgetEditor.tsx
++++ b/apps/mobile/src/features/budgets/BudgetEditor.tsx
+@@ -25,6 +25,7 @@
+ import { BudgetSummaryCard } from './BudgetSummaryCard';
+ import { isReadOnly, runEdit } from './editing';
+ import { chapterAmount, isBlankTask, itemAmount } from './model';
++import type { SheetLocation } from './protectedSheetScope';
+ 
+ interface Section {
+   key: string;
+@@ -46,11 +47,13 @@
+   chapter,
+   budgetId,
+   readOnly,
++  onOpen,
+ }: {
+   budget: Budget;
+   chapter: WorkItem;
+   budgetId: string;
+   readOnly: boolean;
++  onOpen?: () => void;
+ }) {
+   const router = useRouter();
+   const amount = formatEuros(chapterAmount(budget, chapter.id));
+@@ -83,11 +86,13 @@
+     <Pressable
+       accessibilityRole="button"
+       accessibilityLabel={`Capítulo ${chapter.name}, ${amount}. Editar capítulo`}
+-      onPress={() =>
+-        router.push({
+-          pathname: '/budgets/[budgetId]/chapter',
+-          params: { budgetId, chapterId: chapter.id },
+-        })
++      onPress={
++        onOpen ??
++        (() =>
++          router.push({
++            pathname: '/budgets/[budgetId]/chapter',
++            params: { budgetId, chapterId: chapter.id },
++          }))
+       }
+       android_ripple={{ color: systemColors.ripple }}
+       style={({ pressed }) => [styles.chapter, pressed && isIOS && styles.pressed]}
+@@ -105,6 +110,7 @@
+   budgetId,
+   last,
+   staticRow,
++  onOpen,
+ }: {
+   budget: Budget;
+   chapterId: string;
+@@ -112,6 +118,7 @@
+   budgetId: string;
+   last: boolean;
+   staticRow?: boolean;
++  onOpen?: () => void;
+ }) {
+   const router = useRouter();
+   const amount = formatEuros(itemAmount(budget, task));
+@@ -143,7 +150,7 @@
+     <Pressable
+       accessibilityRole="button"
+       accessibilityLabel={`${description}, ${detail}, ${amount}`}
+-      onPress={() => openItem(router.push, budgetId, chapterId, task.id)}
++      onPress={onOpen ?? (() => openItem(router.push, budgetId, chapterId, task.id))}
+       android_ripple={{ color: systemColors.ripple }}
+       style={({ pressed }) => [
+         styles.item,
+@@ -192,6 +199,8 @@
+   standalone?: {
+     updateInfo?: (patch: Partial<BudgetInfo>) => void;
+     pendingInfo?: Partial<BudgetInfo>;
++    openSheet?: (location: SheetLocation) => void;
++    addItem?: (chapterId: string) => void;
+   };
+ }
+ 
+@@ -210,7 +219,8 @@
+ }: BudgetEditorProps) {
+   const router = useRouter();
+   const budget = budgetView(record);
+-  const readOnly = !!standalone || isReadOnly(record);
++  const readOnly = standalone ? !standalone.openSheet : isReadOnly(record);
++  const openProtected = standalone?.openSheet;
+   const addTask = useBudgetStore((state) => state.addTask);
+   const sections = useMemo<Section[]>(
+     () => budget.workItems.map((chapter) => ({ key: chapter.id, chapter, data: chapter.tasks })),
+@@ -218,6 +228,7 @@
+   );
+ 
+   const addItem = (chapterId: string) => {
++    if (standalone) return standalone.addItem?.(chapterId);
+     const itemId = runEdit(isDraft, () => addTask(chapterId));
+     if (itemId) openItem(router.push, budgetId, chapterId, itemId);
+   };
+@@ -226,14 +237,15 @@
+     <View style={styles.header}>
+       {notices}
+       {!standalone && isDraft && !budget.workItems.length ? <TemplatePicker /> : null}
+-      {!standalone && isDraft ? (
++      {isDraft && (!standalone || openProtected) ? (
+         <Button
+           label="Crear paso a paso"
+           icon="check-square"
+           variant="secondary"
+-          onPress={() =>
+-            router.push({ pathname: '/budgets/[budgetId]/structure', params: { budgetId } })
+-          }
++          onPress={() => {
++            if (standalone) openProtected?.({ kind: 'structure' });
++            else router.push({ pathname: '/budgets/[budgetId]/structure', params: { budgetId } });
++          }}
+           testID="budget-structure-button"
+         />
+       ) : null}
+@@ -257,6 +269,7 @@
+           icon="plus"
+           variant="secondary"
+           onPress={() => {
++            if (standalone) return openProtected?.({ kind: 'chapter' });
+             if (isDraft || runEdit(false, () => true))
+               router.push({ pathname: '/budgets/[budgetId]/chapter', params: { budgetId } });
+           }}
+@@ -264,7 +277,7 @@
+         />
+       ) : null}
+       {budget.workItems.length ? (
+-        <BudgetSummaryCard record={record} isDraft={isDraft} readOnly={readOnly} />
++        <BudgetSummaryCard record={record} isDraft={isDraft} readOnly={!!standalone || readOnly} />
+       ) : null}
+       {!standalone && !isDraft ? <BudgetActions record={record} /> : null}
+     </View>
+@@ -280,6 +293,10 @@
+           chapter={section.chapter}
+           budgetId={budgetId}
+           readOnly={readOnly}
++          onOpen={
++            openProtected &&
++            (() => openProtected({ kind: 'chapter', chapterId: section.chapter.id }))
++          }
+         />
+       )}
+       renderItem={({ item, section, index }) => (
+@@ -289,7 +306,11 @@
+           task={item}
+           budgetId={budgetId}
+           last={index === section.data.length - 1 && readOnly}
+-          staticRow={!!standalone}
++          staticRow={!!standalone && !openProtected}
++          onOpen={
++            openProtected &&
++            (() => openProtected({ kind: 'item', chapterId: section.chapter.id, itemId: item.id }))
++          }
+         />
+       )}
+       renderSectionFooter={({ section }) =>
+diff --git a/apps/mobile/src/features/budgets/ChapterSheet.tsx b/apps/mobile/src/features/budgets/ChapterSheet.tsx
+--- a/apps/mobile/src/features/budgets/ChapterSheet.tsx
++++ b/apps/mobile/src/features/budgets/ChapterSheet.tsx
+@@ -59,7 +59,7 @@
+   budget: Budget | undefined;
+   catalogRecord: CatalogRecord | null;
+   addWorkItem(name: string, partId?: string): boolean;
+-  renameWorkItem(id: string, name: string): void;
++  renameWorkItem(id: string, name: string): boolean | void;
+   removeWorkItem(id: string): boolean;
+ }) {
+   const [mode, setMode] = useState<Mode>('catalog');
+@@ -136,8 +136,12 @@
+               onChangeText={(value) => {
+                 setRename(value);
+                 // An empty name is not a valid chapter: it is kept local until there is text.
+-                if (value.trim() && captureConfirmation().isCurrent())
+-                  renameWorkItem(chapter.id, value);
++                if (
++                  value.trim() &&
++                  captureConfirmation().isCurrent() &&
++                  renameWorkItem(chapter.id, value) === false
++                )
++                  setRename(null);
+               }}
+               onBlur={() => setRename(null)}
+               testID="chapter-name"
+diff --git a/apps/mobile/src/features/budgets/ItemSheet.tsx b/apps/mobile/src/features/budgets/ItemSheet.tsx
+--- a/apps/mobile/src/features/budgets/ItemSheet.tsx
++++ b/apps/mobile/src/features/budgets/ItemSheet.tsx
+@@ -16,12 +16,14 @@
+ import { UnitPicker } from './UnitPicker';
+ 
+ /** Text of a number field: what the user typed, or the stored value when it changed elsewhere. */
++const numberText = (value: number) => (value ? String(value).replace('.', ',') : '');
++
+ function useNumberText(value: number) {
+-  const [text, setText] = useState(value ? String(value).replace('.', ',') : '');
++  const [text, setText] = useState(numberText(value));
+   const [synced, setSynced] = useState(value);
+   if (synced !== value) {
+     setSynced(value);
+-    if (decimal(text) !== value) setText(value ? String(value).replace('.', ',') : '');
++    if (decimal(text) !== value) setText(numberText(value));
+   }
+   return [text, setText] as const;
+ }
+@@ -49,7 +51,7 @@
+   budget: Budget | undefined;
+   readOnly: boolean;
+   catalogRecord: CatalogRecord | null;
+-  updateTask(chapterId: string, itemId: string, patch: ItemInput): void;
++  updateTask(chapterId: string, itemId: string, patch: ItemInput): boolean | void;
+   removeTask(chapterId: string, itemId: string): boolean;
+   applyCatalogConcept(itemId: string, conceptId: string, partId?: string): void;
+ }) {
+@@ -136,7 +138,8 @@
+                 hint={task.measured ? 'Calculada con las líneas de medición' : undefined}
+                 onChangeText={(text) => {
+                   setQuantity(text);
+-                  update({ quantity: decimal(text) });
++                  if (update({ quantity: decimal(text) }) === false)
++                    setQuantity(numberText(task.quantity));
+                 }}
+                 testID="item-quantity"
+               />
+@@ -151,7 +154,7 @@
+                 hint={task.composed ? 'Calculado con la descomposición del precio' : undefined}
+                 onChangeText={(text) => {
+                   setPrice(text);
+-                  update({ price: decimal(text) });
++                  if (update({ price: decimal(text) }) === false) setPrice(numberText(task.price));
+                 }}
+                 testID="item-price"
+               />
+diff --git a/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx b/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
+--- a/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
++++ b/apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx
+@@ -1,5 +1,6 @@
+-import { useCallback, useEffect, useRef, useState } from 'react';
+-import { useFocusEffect, useNavigation, useRoute } from 'expo-router';
++import { use, useCallback, useEffect, useRef, useState } from 'react';
++import { useFocusEffect, useNavigation, useRoute, useRouter } from 'expo-router';
++import { createStore } from 'zustand/vanilla';
+ import { randomUUID } from 'expo-crypto';
+ import { getAuth } from '@react-native-firebase/auth';
+ import { isSessionCurrent, sessionRevision } from '@bg/app-core/session';
+@@ -9,6 +10,7 @@
+ } from '@bg/app-core/stores/protectedBudgetDraft';
+ import { hasBc3Items } from '@bg/domain/bc3/importPreview';
+ import type { BudgetRecord } from '@bg/domain/budget/record';
++import { addItem } from '@bg/domain/construction-document';
+ import { t } from '@bg/domain/i18n';
+ import { UserFacingError } from '@bg/domain/lib/errors';
+ import type { BudgetInfo } from '@bg/domain/types';
+@@ -22,6 +24,13 @@
+ import { Button, LoadingScreen, Notice, Screen, Text } from '../../ui';
+ import { Bc3Import } from '../bc3-import/Bc3Import';
+ import { BudgetEditor } from './BudgetEditor';
++import {
++  matchesSheet,
++  ProtectedSheetScope,
++  type ProtectedDocumentEdit,
++  type ProtectedSheetGrant,
++  type SheetLocation,
++} from './protectedSheetScope';
+ 
+ type Draft = ReturnType<typeof createProtectedBudgetDraft>;
+ type Report = Awaited<ReturnType<Draft['load']>>;
+@@ -32,6 +41,15 @@
+   draft: Draft;
+   isCurrent(): boolean;
+   first: Promise<Report>;
++  focus(period: symbol): void;
++  isBaseCurrent(period: symbol): boolean;
++  blur(): void;
++  dispose(): void;
++  openSheet(
++    location: SheetLocation,
++    record: BudgetRecord,
++    edit: (operation: ProtectedDocumentEdit) => BudgetRecord | undefined,
++  ): void;
+ };
+ 
+ export function ProtectedBudgetScreen({
+@@ -42,30 +60,71 @@
+   binding: ProtectedBudgetDependencies;
+ }) {
+   const navigation = useNavigation();
++  const router = useRouter();
+   const { key: routeKey } = useRoute();
++  const sheets = use(ProtectedSheetScope);
+   const generation = useRef(0);
+-  const [lifetime, setLifetime] = useState<Lifetime | null>(null);
++  const currentLifetime = useRef<Lifetime | null>(null);
++  const [view, setView] = useState<{ lifetime: Lifetime; period: symbol } | null>(null);
++
++  useEffect(() => () => currentLifetime.current?.dispose(), [binding, uid]);
++
+   useFocusEffect(
+     useCallback(() => {
++      const period = Symbol();
++      const previous = currentLifetime.current;
++      if (previous?.binding === binding && previous.isCurrent()) {
++        previous.focus(period);
++        setView({ lifetime: previous, period });
++        return previous.blur;
++      }
++      previous?.dispose();
+       const scope = { uid, revision: sessionRevision() };
+       const wipeIsCurrent = captureDeviceWipeGuard();
+       let active = true;
++      let basePeriod: symbol | undefined = period;
++      let grant: ProtectedSheetGrant | undefined;
++      let claimedRoute: string | undefined;
++      let stop = () => {};
++      const revokeSheet = () => {
++        const revoked = grant;
++        grant = undefined;
++        claimedRoute = undefined;
++        if (revoked && sheets?.getState() === revoked) sheets.setState(null, true);
++      };
+       const invalidate = () => {
+         active = false;
+-        setLifetime(null);
++        revokeSheet();
++        stop();
++        if (currentLifetime.current?.isCurrent === isCurrent) {
++          currentLifetime.current = null;
++          setView(null);
++        }
+       };
+       const destinationIsCurrent = () => {
+         const route = navigation.getState()?.routes.find(({ key }) => key === routeKey);
+         return route && Object.keys(route.params ?? {}).length === 0;
+       };
++      const activeSheet = (state = navigation.getState()) => {
++        if (!grant || !navigation.getParent()?.isFocused()) return;
++        const route = state?.routes[state.index];
++        if (
++          route?.name === `bc3-draft/${grant.location.kind}` &&
++          matchesSheet(grant, route.params ?? {})
++        ) {
++          claimedRoute ??= route.key;
++          if (route.key === claimedRoute) return route.key;
++        }
++      };
+       const isCurrent = () => {
+         if (
+-          !navigation.isFocused() ||
+-          !destinationIsCurrent() ||
+-          !isSessionCurrent(uid, scope.revision) ||
+-          getAuth().currentUser?.uid !== uid ||
+-          !wipeIsCurrent() ||
+-          binding.readAccess().read !== true
++          active &&
++          ((!navigation.isFocused() && !activeSheet()) ||
++            !destinationIsCurrent() ||
++            !isSessionCurrent(uid, scope.revision) ||
++            getAuth().currentUser?.uid !== uid ||
++            !wipeIsCurrent() ||
++            binding.readAccess().read !== true)
+         )
+           active = false;
+         return active;
+@@ -79,14 +138,24 @@
+       const stopAccess = binding.subscribeAccess(() => {
+         if (binding.readAccess().read !== true) invalidate();
+       });
+-      const stopRoute = navigation.addListener('state', () => {
+-        if (!destinationIsCurrent()) invalidate();
+-      });
++      const stopRoute = navigation.addListener('state', ({ data: { state } }) => {
++        const route = state.routes[state.index];
++        const baseSelected =
++          route?.key === routeKey && Object.keys(route.params ?? {}).length === 0;
++        if (active && !baseSelected && !activeSheet(state)) invalidate();
++      });
++      stop = () => {
++        stopRoute();
++        stopAccess();
++        stopSession();
++        stopAuth();
++      };
+       const repository = createProtectedBudgetCreationRepository({
+         binding: binding.transport,
+         guardMutation: binding.guardMutation,
+         readAccess: () => binding.readAccess(),
+-        readScope: () => (isCurrent() ? scope : null),
++        readScope: () =>
++          basePeriod && !grant && navigation.isFocused() && isCurrent() ? scope : null,
+       });
+       const draft = createProtectedBudgetDraft({
+         scope,
+@@ -97,25 +166,85 @@
+         commandId: randomUUID,
+         canCreateBudget: () => useUserStore.getState().canCreateBudget(),
+       });
+-      if (isCurrent())
+-        setLifetime({ id: ++generation.current, binding, draft, isCurrent, first: draft.load() });
+-      return () => {
++      if (!isCurrent()) {
+         invalidate();
+-        stopRoute();
+-        stopAccess();
+-        stopSession();
+-        stopAuth();
+-      };
+-    }, [binding, navigation, routeKey, uid]),
++        return;
++      }
++      const lifetime: Lifetime = {
++        id: ++generation.current,
++        binding,
++        draft,
++        isCurrent,
++        first: draft.load(),
++        focus(next) {
++          revokeSheet();
++          basePeriod = next;
++        },
++        isBaseCurrent(capture) {
++          return basePeriod === capture && !grant && navigation.isFocused() && isCurrent();
++        },
++        blur() {
++          // Retire remote callbacks now. The stack readback for a just-pushed sheet can lag blur.
++          basePeriod = undefined;
++          if (!grant) invalidate();
++          else
++            void Promise.resolve().then(() => {
++              if (active && !basePeriod && !activeSheet()) invalidate();
++            });
++        },
++        dispose: invalidate,
++        openSheet(location, snapshot, edit) {
++          if (!sheets || !basePeriod || !navigation.isFocused() || !isCurrent() || grant) return;
++          const params = {
++            sheetToken: randomUUID(),
++            ...('chapterId' in location && location.chapterId
++              ? { chapterId: location.chapterId }
++              : {}),
++            ...(location.kind === 'item' ? { itemId: location.itemId } : {}),
++          };
++          const record = createStore<BudgetRecord>()(() => snapshot);
++          let retired = false;
++          const lease: ProtectedSheetGrant = {
++            location,
++            params,
++            record,
++            isCurrent(key) {
++              return !retired && grant === lease && isCurrent() && activeSheet() === key;
++            },
++            canWrite: () => binding.readAccess().write === true,
++            subscribeAccess: (listener) => binding.subscribeAccess(listener),
++            mutate(operation) {
++              if (retired || grant !== lease || !activeSheet() || !isCurrent()) return false;
++              const next = edit(operation);
++              if (!next) return false;
++              record.setState(next, true);
++              return true;
++            },
++            leave() {
++              retired = true;
++              void Promise.resolve().then(() => {
++                if (grant === lease && !navigation.isFocused()) invalidate();
++              });
++            },
++          };
++          grant = lease;
++          sheets.setState(lease, true);
++          router.push({ pathname: `/budgets/bc3-draft/${location.kind}`, params });
++        },
++      };
++      currentLifetime.current = lifetime;
++      setView({ lifetime, period });
++      return lifetime.blur;
++    }, [binding, navigation, routeKey, router, sheets, uid]),
+   );
+ 
+-  if (!lifetime || lifetime.binding !== binding)
++  if (!view || view.lifetime.binding !== binding)
+     return (
+       <Screen edges={[]}>
+         <Notice tone="warning">Vuelve a entrar para consultar el borrador protegido BC3.</Notice>
+       </Screen>
+     );
+-  return <ProtectedBudgetEditor key={lifetime.id} uid={uid} lifetime={lifetime} />;
++  return <ProtectedBudgetEditor key={view.lifetime.id} uid={uid} {...view} />;
+ }
+ 
+ function describe(kind: Report['kind']) {
+@@ -141,16 +270,21 @@
+ 
+ function ProtectedBudgetEditor({
+   uid,
+-  lifetime: { draft, isCurrent, first, binding },
++  lifetime,
++  period,
+ }: {
+   uid: string;
+   lifetime: Lifetime;
++  period: symbol;
+ }) {
++  const { draft, isCurrent, first, binding } = lifetime;
++  const isBaseCurrent = () => lifetime.isBaseCurrent(period);
+   const [report, setReport] = useState<Report>();
+   const [record, setRecord] = useState<BudgetRecord>();
+   const [opened, setOpened] = useState<BudgetRecord>();
+   const [busy, setBusy] = useState(false);
+   const [rejectedInfo, setRejectedInfo] = useState<Partial<BudgetInfo>>();
++  const [addItemError, setAddItemError] = useState(false);
+   const [openError, setOpenError] = useState(false);
+   const [importNext, setImportNext] = useState(false);
+   const [checkedDeletion, setCheckedDeletion] = useState(false);
+@@ -170,6 +304,7 @@
+         result.kind === 'ready' ? (JSON.parse(result.snapshot) as BudgetRecord) : undefined;
+       currentRecord.current = next;
+       setRecord(next);
++      setAddItemError(false);
+       setOpenError(false);
+       setImportNext(false);
+       setCheckedDeletion(result.kind === 'deleted' && canPrepareAfterDeletion);
+@@ -184,18 +319,18 @@
+   }, [first, present]);
+ 
+   const run = async (operation: () => Promise<Report>, canPrepareAfterDeletion = true) => {
+-    if (!isCurrent() || inFlight.current || currentReport.current !== report) return;
++    if (!isBaseCurrent() || inFlight.current || currentReport.current !== report) return;
+     inFlight.current = true;
+     setBusy(true);
+     try {
+       const result = await operation();
+-      if (isCurrent()) {
++      if (isBaseCurrent()) {
+         present(result, canPrepareAfterDeletion);
+         return result;
+       }
+     } finally {
+       inFlight.current = false;
+-      if (isCurrent()) setBusy(false);
++      if (isBaseCurrent()) setBusy(false);
+     }
+   };
+ 
+@@ -206,7 +341,7 @@
+ 
+   const edit = (patch: Partial<BudgetInfo>) => {
+     const previous = currentRecord.current;
+-    if (!previous || !isCurrent() || currentReport.current !== report) return;
++    if (!previous || !isBaseCurrent() || currentReport.current !== report) return;
+     const info = { ...currentRejectedInfo.current, ...patch };
+     const next = {
+       ...previous,
+@@ -218,6 +353,43 @@
+     if (!persisted) return;
+     currentRecord.current = next;
+     setRecord(next);
++  };
++
++  const canEditDocument = () =>
++    isBaseCurrent() &&
++    !inFlight.current &&
++    !currentRejectedInfo.current &&
++    currentReport.current === report &&
++    binding.readAccess().write === true;
++  const persistDocument = (operation: ProtectedDocumentEdit) => {
++    const live = currentRecord.current;
++    if (!live || !isCurrent() || currentReport.current !== report) return;
++    const next = { ...live, document: operation(live.document) };
++    if (!draft.edit(JSON.stringify(next)) || !isCurrent()) return;
++    currentRecord.current = next;
++    setRecord(next);
++    return next;
++  };
++  const openSheet = (location: SheetLocation) => {
++    const snapshot = currentRecord.current;
++    if (snapshot && canEditDocument()) lifetime.openSheet(location, snapshot, persistDocument);
++  };
++  const addProtectedItem = (chapterId: string) => {
++    if (!canEditDocument()) return;
++    let itemId = '';
++    try {
++      const next = persistDocument((document) => {
++        const added = addItem(document, chapterId);
++        itemId = added.nodeId;
++        return added.document;
++      });
++      if (next && itemId) {
++        setAddItemError(false);
++        openSheet({ kind: 'item', chapterId, itemId });
++      } else if (isBaseCurrent()) setAddItemError(true);
++    } catch {
++      if (isBaseCurrent()) setAddItemError(true);
++    }
+   };
+ 
+   const ready: Ready | undefined = report?.kind === 'ready' && record ? report : undefined;
+@@ -248,7 +420,7 @@
+         label="Descartar cambios rechazados"
+         variant="secondary"
+         onPress={() => {
+-          if (isCurrent() && currentReport.current === report) changeRejectedInfo();
++          if (isBaseCurrent() && currentReport.current === report) changeRejectedInfo();
+         }}
+       />
+     </>
+@@ -280,7 +452,12 @@
+         budgetId={ready.id}
+         record={record}
+         isDraft
+-        standalone={{ updateInfo: write ? edit : undefined, pendingInfo: rejectedInfo }}
++        standalone={{
++          updateInfo: write ? edit : undefined,
++          pendingInfo: rejectedInfo,
++          openSheet: write && !busy && !rejectedInfo ? openSheet : undefined,
++          addItem: write && !busy && !rejectedInfo ? addProtectedItem : undefined,
++        }}
+         notices={
+           <>
+             <Notice tone="warning" title="Borrador protegido BC3">
+@@ -293,8 +470,15 @@
+               </Notice>
+             ) : null}
+             {rejectedNotice}
++            {addItemError ? (
++              <Notice accessible tone="danger">
++                No se ha podido añadir la partida al borrador.
++              </Notice>
++            ) : null}
+             {!hasItems ? (
+-              <Notice accessible tone="danger">El borrador debe tener al menos una partida.</Notice>
++              <Notice accessible tone="danger">
++                El borrador debe tener al menos una partida.
++              </Notice>
+             ) : null}
+             {write ? (
+               <Button
+@@ -334,7 +518,7 @@
+             disabled={busy || !!rejectedInfo}
+             onPress={() => {
+               if (
+-                !isCurrent() ||
++                !isBaseCurrent() ||
+                 inFlight.current ||
+                 currentReport.current !== report ||
+                 currentRejectedInfo.current
+@@ -376,7 +560,7 @@
+           captureDestination={(account) => ({
+             isCurrent: () =>
+               account === uid &&
+-              isCurrent() &&
++              isBaseCurrent() &&
+               currentReport.current === report &&
+               binding.readAccess().write === true,
+             async confirm({ document }) {
+diff --git a/apps/mobile/src/features/budgets/ProtectedBudgetSheet.tsx b/apps/mobile/src/features/budgets/ProtectedBudgetSheet.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/ProtectedBudgetSheet.tsx
+@@ -0,0 +1,185 @@
++import { use, useCallback, useState, useSyncExternalStore, type ContextType } from 'react';
++import { Alert } from 'react-native';
++import { useFocusEffect, useLocalSearchParams, useRoute, useRouter } from 'expo-router';
++import { useStore } from 'zustand';
++import { hasBc3Items } from '@bg/domain/bc3/importPreview';
++import { budgetView } from '@bg/domain/budget/record';
++import { catalogView } from '@bg/domain/catalog/record';
++import {
++  addChapter,
++  addItem,
++  appendChapters,
++  applyCatalogConcept,
++  removeNode,
++  renameChapter,
++  updateItem,
++} from '@bg/domain/construction-document';
++import { toUserMessage, UserFacingError } from '@bg/domain/lib/errors';
++import { useCatalogStore } from '../../state/stores';
++import { LoadingScreen } from '../../ui';
++import { ChapterSheet } from './ChapterSheet';
++import { useBudgetFocus } from './editing';
++import { ItemSheet } from './ItemSheet';
++import { ProtectedBudgetSheetUnavailable } from './ProtectedBudgetSheetUnavailable';
++import {
++  matchesSheet,
++  ProtectedSheetScope,
++  type ProtectedDocumentEdit,
++  type ProtectedSheetGrant,
++  type SheetLocation,
++} from './protectedSheetScope';
++import { StructureSheet } from './StructureSheet';
++
++type Scope = NonNullable<ContextType<typeof ProtectedSheetScope>>;
++type Kind = SheetLocation['kind'];
++
++export function ProtectedBudgetSheet({ kind }: { kind: Kind }) {
++  const scope = use(ProtectedSheetScope);
++  if (!scope) return <ProtectedBudgetSheetUnavailable />;
++  return <ScopedSheet scope={scope} kind={kind} />;
++}
++
++function ScopedSheet({ scope, kind }: { scope: Scope; kind: Kind }) {
++  const params = useLocalSearchParams();
++  const grant = useStore(scope);
++  if (grant?.location.kind !== kind || !matchesSheet(grant, params))
++    return <ProtectedBudgetSheetUnavailable />;
++  return <AuthorizedSheet grant={grant} />;
++}
++
++function AuthorizedSheet({ grant }: { grant: ProtectedSheetGrant }) {
++  const { key } = useRoute();
++  const [authorized, setAuthorized] = useState<boolean>();
++  useFocusEffect(
++    useCallback(() => {
++      let active = true;
++      let claimed = false;
++      void Promise.resolve().then(() => {
++        if (!active) return;
++        claimed = grant.isCurrent(key);
++        setAuthorized(claimed);
++      });
++      return () => {
++        active = false;
++        setAuthorized(undefined);
++        if (claimed) grant.leave();
++      };
++    }, [grant, key]),
++  );
++  if (authorized === undefined) return <LoadingScreen message="Abriendo la hoja del borrador…" />;
++  return authorized ? <GrantedSheet grant={grant} /> : <ProtectedBudgetSheetUnavailable />;
++}
++
++function GrantedSheet({ grant }: { grant: ProtectedSheetGrant }) {
++  const router = useRouter();
++  const { key } = useRoute();
++  const captureFocus = useBudgetFocus(key);
++  const record = useStore(grant.record);
++  const write = useSyncExternalStore(grant.subscribeAccess, grant.canWrite);
++  const catalogRecord = useCatalogStore((state) => state.record);
++  const [snapshot] = useState(() => ({
++    budget: budgetView(record),
++    parts: catalogRecord ? catalogView(catalogRecord).parts : [],
++    catalogRecord,
++  }));
++
++  const budget = budgetView(record);
++  const { location } = grant;
++  const captureConfirmation = () => {
++    const focused = captureFocus();
++    return {
++      isCurrent: () =>
++        focused() && grant.isCurrent(key) && grant.canWrite() && grant.record.getState() === record,
++    };
++  };
++  const close = () => {
++    if (captureFocus()() && grant.isCurrent(key)) router.back();
++  };
++  const mutate = (operation: ProtectedDocumentEdit) => {
++    const confirmation = captureConfirmation();
++    if (!confirmation.isCurrent()) return false;
++    try {
++      if (
++        grant.mutate((document) => {
++          const next = operation(document);
++          if (!hasBc3Items(next))
++            throw new UserFacingError('El borrador debe tener al menos una partida.');
++          return next;
++        })
++      )
++        return true;
++      if (confirmation.isCurrent())
++        Alert.alert(
++          'Cambio sin guardar',
++          'No se ha podido guardar el cambio en el borrador de este dispositivo.',
++        );
++    } catch (error) {
++      if (confirmation.isCurrent())
++        Alert.alert(
++          'Cambio sin guardar',
++          toUserMessage(error, 'Revisa el cambio y vuelve a intentarlo.'),
++        );
++    }
++    return false;
++  };
++
++  if (!write) return <ProtectedBudgetSheetUnavailable />;
++  switch (location.kind) {
++    case 'chapter':
++      return (
++        <ChapterSheet
++          chapterId={location.chapterId}
++          budget={budget}
++          catalogRecord={catalogRecord}
++          close={close}
++          captureConfirmation={captureConfirmation}
++          addWorkItem={(name, partId) => {
++            if (partId && useCatalogStore.getState().record !== catalogRecord) return false;
++            return mutate((document) => {
++              const added = addChapter(document, name, partId ? { catalogChapterId: partId } : {});
++              return addItem(added.document, added.chapterId).document;
++            });
++          }}
++          renameWorkItem={(id, name) => mutate((document) => renameChapter(document, id, name))}
++          removeWorkItem={(id) => mutate((document) => removeNode(document, id))}
++        />
++      );
++    case 'item':
++      return (
++        <ItemSheet
++          chapterId={location.chapterId}
++          itemId={location.itemId}
++          budget={budget}
++          readOnly={false}
++          catalogRecord={catalogRecord}
++          close={close}
++          captureConfirmation={captureConfirmation}
++          updateTask={(_chapter, id, patch) =>
++            mutate((document) => updateItem(document, id, patch))
++          }
++          removeTask={(_chapter, id) => mutate((document) => removeNode(document, id))}
++          applyCatalogConcept={(id, conceptId, partId) => {
++            if (catalogRecord && useCatalogStore.getState().record === catalogRecord)
++              mutate((document) =>
++                applyCatalogConcept(document, id, catalogRecord.document, conceptId, partId),
++              );
++          }}
++        />
++      );
++    case 'structure':
++      return (
++        <StructureSheet
++          snapshot={snapshot}
++          stale={snapshot.budget !== budget || snapshot.catalogRecord !== catalogRecord}
++          close={close}
++          captureConfirmation={captureConfirmation}
++          appendStructure={(chapters) => {
++            if (useCatalogStore.getState().record !== snapshot.catalogRecord) return false;
++            return mutate((document) =>
++              appendChapters(document, chapters, snapshot.catalogRecord?.document),
++            );
++          }}
++        />
++      );
++  }
++}
+diff --git a/apps/mobile/src/features/budgets/protectedSheetScope.ts b/apps/mobile/src/features/budgets/protectedSheetScope.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/protectedSheetScope.ts
+@@ -0,0 +1,39 @@
++import { createContext } from 'react';
++import { createStore, type StoreApi } from 'zustand/vanilla';
++import type { BudgetRecord } from '@bg/domain/budget/record';
++import type { ConstructionDocument } from '@bg/domain/construction-document';
++
++export type SheetLocation =
++  | { kind: 'chapter'; chapterId?: string }
++  | { kind: 'item'; chapterId: string; itemId: string }
++  | { kind: 'structure' };
++
++export type ProtectedDocumentEdit = (document: ConstructionDocument) => ConstructionDocument;
++
++export interface ProtectedSheetGrant {
++  location: SheetLocation;
++  params: Record<string, string>;
++  record: StoreApi<BudgetRecord>;
++  isCurrent(routeKey: string): boolean;
++  canWrite(): boolean;
++  subscribeAccess(listener: () => void): () => void;
++  mutate(edit: ProtectedDocumentEdit): boolean;
++  leave(): void;
++}
++
++export function createProtectedSheetScope() {
++  return createStore<ProtectedSheetGrant | null>()(() => null);
++}
++
++export const ProtectedSheetScope = createContext<ReturnType<
++  typeof createProtectedSheetScope
++> | null>(null);
++
++export function matchesSheet(grant: ProtectedSheetGrant, params: object) {
++  return (
++    Object.keys(params).length === Object.keys(grant.params).length &&
++    Object.entries(grant.params).every(
++      ([key, value]) => (params as Record<string, unknown>)[key] === value,
++    )
++  );
++}
+diff --git a/apps/mobile/tests/protectedBudgetDraft.test.tsx b/apps/mobile/tests/protectedBudgetDraft.test.tsx
+--- a/apps/mobile/tests/protectedBudgetDraft.test.tsx
++++ b/apps/mobile/tests/protectedBudgetDraft.test.tsx
+@@ -1,4 +1,5 @@
+ import type { ComponentProps, PropsWithChildren } from 'react';
++import { Alert } from 'react-native';
+ import { router } from 'expo-router';
+ import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+ import { budgetCreationRecord } from '@bg/app-core/stores/budgetCreationJournal';
+@@ -9,12 +10,19 @@
+ import type { ProtectedBudgetNewAttempt } from '@bg/firebase-api/protectedBudgetCreation';
+ import { newRootFields } from '@bg/firebase-api/storedDocument';
+ import { createProtectedBudgetCreation } from '../../../functions/src/budget/protectedCreation';
++import { sampleDocument } from '../../../packages/domain/tests/fixtures';
+ import { memoryFirestore } from '../../../packages/firebase-api/tests/memoryFirestore';
+ import {
+   ProtectedBudgetBinding,
+   type ProtectedBudgetDependencies,
+ } from '../src/platform/protectedBudgetBinding';
+-import { coordinator, repositories, useBudgetStore, useUserStore } from '../src/state/stores';
++import {
++  coordinator,
++  repositories,
++  useBudgetStore,
++  useCatalogStore,
++  useUserStore,
++} from '../src/state/stores';
+ import { emitAuthUser, fakeUser, setMockUser } from './helpers';
+ 
+ const mockPick = jest.fn();
+@@ -536,3 +544,140 @@
+     expect(h.calls).toEqual(['status', 'newDraft']);
+   },
+ );
++
++it('edita una partida y añade un capítulo por las hojas protegidas sin recargar status', async () => {
++  const h = host();
++  await open(path, h.binding);
++  mockPick.mockResolvedValueOnce(bc3File());
++  await press('Importar BC3');
++  await press('Preparar borrador BC3');
++  await screen.findByRole('button', { name: 'Guardar presupuesto' });
++  const previousSave = mockCaptureSave.mock.calls.at(-1)?.[0];
++  expect(previousSave).toBeDefined();
++  await press('Añadir capítulo');
++  expect(screen).toHavePathname(`${path}/chapter`);
++  await act(async () => previousSave?.());
++  expect(h.calls).toEqual(['status', 'newDraft']);
++  await fireEvent.press(await screen.findByRole('tab', { name: /personalizad/i }));
++  await fireEvent.changeText(screen.getByTestId('chapter-custom-name'), 'Instalaciones');
++  await fireEvent.press(screen.getByTestId('chapter-add'));
++  await waitFor(() => expect(screen).toHavePathname(path));
++  expect(await screen.findByText('INSTALACIONES')).toBeOnTheScreen();
++  await act(async () => previousSave?.());
++  expect(h.calls).toEqual(['status', 'newDraft']);
++  await fireEvent.press(await screen.findByRole('button', { name: /Capítulo Instalaciones/ }));
++  await fireEvent.changeText(await screen.findByTestId('chapter-name'), 'Instalaciones nuevas');
++  await press('Hecho');
++  expect(await screen.findByText('INSTALACIONES NUEVAS')).toBeOnTheScreen();
++  await fireEvent.press(await screen.findByRole('button', { name: /Una partida BC3/ }));
++  expect(screen).toHavePathname(`${path}/item`);
++  await fireEvent.changeText(await screen.findByTestId('item-description'), 'Partida corregida');
++  const alerts = jest.spyOn(Alert, 'alert');
++  try {
++    await fireEvent.press(screen.getByTestId('item-delete'));
++    const lateDelete = alerts.mock.calls
++      .at(-1)?.[2]
++      ?.find((button) => button.style === 'destructive');
++    expect(lateDelete).toBeDefined();
++    await fireEvent.press(screen.getByTestId('item-done'));
++    await waitFor(() => expect(screen).toHavePathname(path));
++    await act(async () => lateDelete?.onPress?.());
++    expect(await screen.findByText('Partida corregida')).toBeOnTheScreen();
++    expect(h.calls).toEqual(['status', 'newDraft']);
++    expect(useBudgetStore.getState().draft).toBeNull();
++    await press('Guardar presupuesto');
++    await press('Abrir presupuesto guardado');
++    expect(await screen.findByText('Partida corregida')).toBeOnTheScreen();
++    expect(h.calls).toEqual(['status', 'newDraft', 'commit']);
++  } finally {
++    alerts.mockRestore();
++  }
++});
++
++it('anexa estructura desde el catálogo sin tocar el store de presupuestos ordinario', async () => {
++  const h = host();
++  await open(path, h.binding);
++  await act(async () =>
++    useCatalogStore.setState({
++      record: {
++        id: 'main',
++        revision: 1,
++        createdAt: '',
++        updatedAt: '',
++        document: sampleDocument('catalog'),
++      },
++    }),
++  );
++  mockPick.mockResolvedValueOnce(bc3File());
++  await press('Importar BC3');
++  await press('Preparar borrador BC3');
++  await press('Crear paso a paso');
++  expect(screen).toHavePathname(`${path}/structure`);
++  await fireEvent.press(await screen.findByRole('checkbox', { name: 'Pintura' }));
++  await press('Continuar');
++  await fireEvent.press(await screen.findByRole('checkbox', { name: 'Original' }));
++  await fireEvent.changeText(screen.getByLabelText('Cantidad para Original'), '3');
++  await press('Continuar');
++  await press('Crear estructura');
++  await waitFor(() => expect(screen).toHavePathname(path));
++  expect(await screen.findByText('Original')).toBeOnTheScreen();
++  expect(h.locals.get(h.key)?.copies[0]?.snapshot).toContain('Original');
++  expect(h.calls).toEqual(['status', 'newDraft']);
++  expect(useBudgetStore.getState().draft).toBeNull();
++  expect(repositories.budget.saveBudget).not.toHaveBeenCalled();
++});
++
++it('no elimina la última partida ni cierra la hoja si no se escribió el borrador', async () => {
++  const h = host();
++  await open(path, h.binding);
++  mockPick.mockResolvedValueOnce(bc3File());
++  await press('Importar BC3');
++  await press('Preparar borrador BC3');
++  await fireEvent.press(await screen.findByRole('button', { name: /Una partida BC3/ }));
++  const alerts = jest.spyOn(Alert, 'alert');
++  try {
++    const stored = h.locals.get(h.key);
++    await fireEvent.press(await screen.findByTestId('item-delete'));
++    const confirm = alerts.mock.calls.at(-1)?.[2]?.find((button) => button.style === 'destructive');
++    expect(confirm).toBeDefined();
++    await act(async () => confirm?.onPress?.());
++    expect(alerts).toHaveBeenLastCalledWith(
++      'Cambio sin guardar',
++      'El borrador debe tener al menos una partida.',
++    );
++    expect(screen).toHavePathname(`${path}/item`);
++    expect(h.locals.get(h.key)).toBe(stored);
++    expect(h.calls).toEqual(['status', 'newDraft']);
++  } finally {
++    alerts.mockRestore();
++  }
++});
++
++it('cerrar y reabrir la lectura no reactiva una confirmación de una hoja', async () => {
++  const h = host();
++  await open(path, h.binding);
++  mockPick.mockResolvedValueOnce(bc3File());
++  await press('Importar BC3');
++  await press('Preparar borrador BC3');
++  await fireEvent.press(await screen.findByRole('button', { name: /Una partida BC3/ }));
++  const alerts = jest.spyOn(Alert, 'alert');
++  try {
++    await fireEvent.press(await screen.findByTestId('item-delete'));
++    const late = alerts.mock.calls.at(-1)?.[2]?.find((button) => button.style === 'destructive');
++    expect(late).toBeDefined();
++    const stored = h.locals.get(h.key);
++    await act(async () => {
++      h.readOn(false);
++      h.readOn(true);
++    });
++    await act(async () => late?.onPress?.());
++    expect(
++      await screen.findByText('Esta hoja del borrador protegido BC3 no está disponible.'),
++    ).toBeOnTheScreen();
++    expect(alerts).toHaveBeenCalledTimes(1);
++    expect(h.locals.get(h.key)).toBe(stored);
++    expect(h.calls).toEqual(['status', 'newDraft']);
++  } finally {
++    alerts.mockRestore();
++  }
++});

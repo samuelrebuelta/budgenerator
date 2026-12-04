@@ -61,12 +61,15 @@ export function writeOfflineValue(key: string, value: unknown): Promise<void> {
   );
 }
 
-export async function readOfflineValue(key: string): Promise<unknown | undefined> {
+export async function readOfflineValue(
+  key: string,
+  canPublish?: () => boolean,
+): Promise<unknown | undefined> {
   if (storage) {
     try {
       const entry = await storage.get(key);
       if (entry) {
-        fallbackEntries.set(key, entry);
+        if (!canPublish || canPublish()) fallbackEntries.set(key, entry);
         return entry.value;
       }
     } catch {

@@ -8,6 +8,10 @@
     ".": "./src/index.ts",
     "./types": "./src/types/index.ts",
     "./construction-document": "./src/construction-document/index.ts",
+    "./bc3": "./src/bc3/index.ts",
+    "./bc3/inspectExport": "./src/bc3/inspectExport.ts",
+    "./bc3/importPreview": "./src/bc3/importPreview.ts",
+    "./bc3/*": null,
     "./i18n": "./src/i18n/index.ts",
     "./*": "./src/*.ts"
   },

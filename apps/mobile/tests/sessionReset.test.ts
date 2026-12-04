@@ -80,6 +80,7 @@ describe('resetSession: orden y errores', () => {
       terminateFirestore: async () => void steps.push('terminate'),
       clearFirestorePersistence: async () => void steps.push('clear'),
       reattachFirestore: () => void steps.push('reattach'),
+      purgeBc3Files: async (uid) => void steps.push(`bc3:${uid}`),
       deleteUserStorage: (uid) => void steps.push(`mmkv:${uid}`),
       signOut: async () => void steps.push('signOut'),
       ...overrides,
@@ -87,10 +88,23 @@ describe('resetSession: orden y errores', () => {
     return { port, steps };
   }
 
-  it('sigue el orden terminate → clearPersistence → emulador → MMKV → signOut', async () => {
+  it('invalida archivos BC3 antes de terminate → clearPersistence → emulador → MMKV → signOut', async () => {
     const { port, steps } = fakePort();
     await resetSession('alice', port);
-    expect(steps).toEqual(['terminate', 'clear', 'reattach', 'mmkv:alice', 'signOut']);
+    expect(steps).toEqual(['bc3:alice', 'terminate', 'clear', 'reattach', 'mmkv:alice', 'signOut']);
+  });
+
+  it('pasa solo el UID saliente al journal de D3 y notifica el fallo sin omitir signOut', async () => {
+    const purge = jest.fn(() => {
+      throw new Error('IO');
+    });
+    const { port, steps } = fakePort({ purgeBudgetCreationJournal: purge });
+    await expect(resetSession('alice:work', port)).rejects.toMatchObject({
+      failures: [expect.objectContaining({ step: 'purgeBudgetCreationJournal' })],
+    });
+    expect(purge).toHaveBeenCalledTimes(1);
+    expect(purge).toHaveBeenCalledWith('alice:work');
+    expect(steps.at(-1)).toBe('signOut');
   });
 
   it('si falla un paso, completa el resto, cierra la sesión y lo informa', async () => {
@@ -104,7 +118,7 @@ describe('resetSession: orden y errores', () => {
     expect((error as SessionResetError).failures.map(({ step }) => step)).toEqual([
       'clearFirestorePersistence',
     ]);
-    expect(steps).toEqual(['terminate', 'reattach', 'mmkv:alice', 'signOut']);
+    expect(steps).toEqual(['bc3:alice', 'terminate', 'reattach', 'mmkv:alice', 'signOut']);
   });
 
   it('no intenta clearPersistence sobre una instancia que no se pudo terminar', async () => {
@@ -114,16 +128,28 @@ describe('resetSession: orden y errores', () => {
       },
     });
     await expect(resetSession('alice', port)).rejects.toBeInstanceOf(SessionResetError);
-    expect(steps).toEqual(['reattach', 'mmkv:alice', 'signOut']);
+    expect(steps).toEqual(['bc3:alice', 'reattach', 'mmkv:alice', 'signOut']);
+  });
+
+  it('reporta el fallo de limpieza BC3 a D3 sin saltarse la limpieza de Firestore', async () => {
+    const { port, steps } = fakePort({
+      purgeBc3Files: async () => {
+        throw new Error('disk');
+      },
+    });
+    await expect(resetSession('alice', port)).rejects.toMatchObject({
+      failures: [{ step: 'purgeBc3Files' }],
+    });
+    expect(steps).toEqual(['terminate', 'clear', 'reattach', 'mmkv:alice', 'signOut']);
   });
 });
 
 describe('userStorage', () => {
-  it('usa un fichero MMKV por UID y rechaza identificadores con barra', () => {
+  it('usa un fichero MMKV por UID y rechaza identificadores con barra', async () => {
     expect(userStorageId('alice')).toBe('user.alice');
     expect(() => userStorageId('a/b')).toThrow();
     userStorage('carol').set('k', 'v');
-    expect(deleteUserStorage('carol')).toBe(true);
+    expect(await deleteUserStorage('carol')).toBe(true);
     expect(userStorage('carol').getAllKeys()).toEqual([]);
   });
 });

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { mapAuthError } from '@bg/app-core/stores/auth';
 import { t } from '@bg/domain/i18n';
+import { safeNotificationLoginReturnPath } from '@bg/domain/notifications/navigation';
 import { spacing } from '@bg/ui-tokens';
 import { AuthScreen } from '../../src/features/auth/AuthScreen';
 import { repositories } from '../../src/state/stores';
@@ -10,13 +11,21 @@ import { Button, Notice, Text, TextField } from '../../src/ui';
 
 /** Password recovery (the web's modal on the login page) as its own screen (§4.1). */
 export default function ResetPasswordScreen() {
-  const params = useLocalSearchParams<{ email?: string }>();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ email?: string; returnTo?: string | string[] }>();
+  const safeReturnTo =
+    typeof params.returnTo === 'string' ? safeNotificationLoginReturnPath(params.returnTo) : null;
   const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const close = () => (router.canGoBack() ? router.back() : router.replace('/login'));
+  const close = () =>
+    router.canGoBack()
+      ? router.back()
+      : router.replace(
+          safeReturnTo ? { pathname: '/login', params: { returnTo: safeReturnTo } } : '/login',
+        );
 
   const send = async () => {
     setError(null);

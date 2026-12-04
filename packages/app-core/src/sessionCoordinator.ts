@@ -32,17 +32,22 @@ export interface SessionState {
   uid: string | null;
   status: 'idle' | 'loading' | 'ready' | 'error';
   error: string | null;
+  startupDiagnostic: string | null;
 }
 
 export interface SessionCoordinatorOptions<TUser extends SessionUser> {
   /** Resets every entity store of the platform (memory resources and sync jobs are reset here). */
   resetStores(): void;
-  /** Loads the stores a signed-in session needs before it is `ready`. */
-  loadStores(user: TUser): Promise<unknown>;
+  /** Loads the stores before `ready`. Platforms may report a sanitized label for a failed load. */
+  loadStores(user: TUser, reportStartupDiagnostic: (diagnostic: string) => void): Promise<unknown>;
+  /** Platforms may redact startup messages without altering connectivity classification. */
+  formatStartupError?(error: unknown): string;
   /** Lightweight Firebase read used as a recovery probe (web: the project list). */
   probe(user: TUser): Promise<unknown>;
   /** Unsaved drafts; the previous account's are dropped on an account switch. */
   drafts: DraftStorage;
+  /** Clears the outgoing account’s separate company setup draft, if enabled. */
+  clearSetupDraft?(uid: string): void;
 }
 
 /**
@@ -53,13 +58,17 @@ export interface SessionCoordinatorOptions<TUser extends SessionUser> {
 export function createSessionCoordinator<TUser extends SessionUser>({
   resetStores,
   loadStores,
+  formatStartupError = (error) =>
+    toUserMessage(error, 'No hemos podido abrir tu espacio de trabajo.'),
   probe,
   drafts,
+  clearSetupDraft,
 }: SessionCoordinatorOptions<TUser>) {
   const sessionStore = createStore<SessionState>()(() => ({
     uid: null,
     status: 'idle',
     error: null,
+    startupDiagnostic: null,
   }));
   let loading: Promise<void> | null = null;
 
@@ -74,13 +83,19 @@ export function createSessionCoordinator<TUser extends SessionUser>({
     });
     if (previous && previous !== uid) {
       try {
-        for (const key of drafts.keys(`${DRAFT_KEY_PREFIX}:${previous}:`)) drafts.removeItem(key);
+        clearSetupDraft?.(previous);
+      } catch {
+        /* Setup storage may be unavailable independently of budget drafts. */
+      }
+      try {
+        for (const key of drafts.keys(`${DRAFT_KEY_PREFIX}:${previous}:`, previous))
+          drafts.removeItem(key, previous);
       } catch {
         /* Private mode. */
       }
     }
     loading = null;
-    sessionStore.setState({ uid, status: 'idle', error: null });
+    sessionStore.setState({ uid, status: 'idle', error: null, startupDiagnostic: null });
   }
 
   function loadSession(user: TUser, retry = false, writesAlreadyFlushed = false): Promise<void> {
@@ -89,8 +104,15 @@ export function createSessionCoordinator<TUser extends SessionUser>({
     if (sessionStore.getState().status === 'ready' && !retry) return Promise.resolve();
     const revision = sessionRevision();
     const sessionWasReady = sessionStore.getState().status === 'ready';
-    if (!sessionWasReady) sessionStore.setState({ uid: user.uid, status: 'loading', error: null });
+    if (!sessionWasReady)
+      sessionStore.setState({
+        uid: user.uid,
+        status: 'loading',
+        error: null,
+        startupDiagnostic: null,
+      });
     loading = (async () => {
+      let startupDiagnostic: string | null = null;
       try {
         if (!sessionWasReady)
           await Promise.all([
@@ -106,7 +128,7 @@ export function createSessionCoordinator<TUser extends SessionUser>({
           await withTimeout(flushWrites());
           if (hasPendingWrites()) throw new Error('Hay cambios pendientes de sincronizar.');
         }
-        await withTimeout(loadStores(user));
+        await withTimeout(loadStores(user, (diagnostic) => (startupDiagnostic ??= diagnostic)));
         if (isSessionCurrent(user.uid, revision)) {
           markNetworkAvailable('session');
           sessionStore.setState({ status: 'ready' });
@@ -116,10 +138,8 @@ export function createSessionCoordinator<TUser extends SessionUser>({
           const offline = reportNetworkUnavailable(error);
           sessionStore.setState({
             status: offline || sessionWasReady ? 'ready' : 'error',
-            error:
-              offline || sessionWasReady
-                ? null
-                : toUserMessage(error, 'No hemos podido abrir tu espacio de trabajo.'),
+            startupDiagnostic: offline || sessionWasReady ? null : startupDiagnostic,
+            error: offline || sessionWasReady ? null : formatStartupError(error),
           });
         }
       } finally {

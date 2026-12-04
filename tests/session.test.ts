@@ -45,6 +45,7 @@ vi.mock('@/entities/user', () => ({
   useUserStore: { getState: () => ({ loadUserData: fakes.loadUserData }) },
   resetUserStore: fakes.reset,
 }));
+vi.mock('@/features/company-setup', () => ({ setupDataset: null, webSetup: null }));
 
 import {
   loadSession,

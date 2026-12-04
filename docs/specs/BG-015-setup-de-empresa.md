@@ -1,6 +1,6 @@
 # BG-015 — Configuración inicial de la empresa por oficio: catálogo base y formulario de solicitudes
 
-Estado: aprobado
+Estado: aprobado; candidata demo v2 revisada (23 capítulos, 427 partidas y 16 oficios), disponible por activación explícita solo en web local.
 
 Fecha: 2026-11-14. Plataformas: PWA (escritorio y móvil) y app Expo ([BG-014](BG-014-app-nativa.md)). Incluye cambio de producto (precios de referencia), de modelo de datos (perfil y estimador), de reglas y de Functions. Las decisiones D1–D8 se aprobaron con el propietario el 14-11-2026, que pidió incluir también la adaptación del formulario de solicitudes a otros oficios; D9–D12 se aprobaron el 15-11-2026 y con ellas la spec. La aprobación autoriza el trabajo por fases en PRs separadas; despliegues y cambios de reglas o Functions en producción siguen necesitando instrucción explícita (AGENTS.md).
 
@@ -139,16 +139,18 @@ Reglas de comportamiento:
 ### Datos de la base (`@bg/domain`)
 
 - `packages/domain/src/catalog/starter/`:
-  - `trades.ts`: `StarterTrade { id, name, description, illustration, chapterIds }`.
-  - `chapters/*.ts`: un fichero por capítulo con `StarterItem { code, summary, unit, price, cost, longText? }`. Códigos estables (`ELE010`, `FON020`…) para conservar `~X`/códigos al exportar BC3 y poder ofrecer actualizaciones de precios en el futuro.
+  - `trades.ts`: `StarterTrade { id, name, description, illustration, chapterIds, itemCodesByChapter? }`. Una entrada omitida selecciona todo el capítulo; `[]` no selecciona ninguna partida de ese capítulo. Solo se admiten capítulos asignados al oficio y códigos únicos del capítulo correspondiente.
+  - `chapters/*.ts`: un fichero por capítulo con `StarterItem { code, summary, unit, price, cost, longText?, measurement?, sourceIds }`. Los códigos estables (`ELE010`, `FON020`…) permiten identificar partidas al exportar BC3 y en futuras actualizaciones. `longText` conserva el alcance y se exporta como texto BC3; `measurement` es un criterio editorial separado, no se concatena al alcance ni se proyecta a `~M`. El coste es privado y no se exporta.
   - `version.ts`: `STARTER_CATALOG_VERSION` y fecha de referencia de precios.
+- `resolveStarterSelection` une los oficios por ID de capítulo y código estable en el orden de la edición; un capítulo completo prevalece sobre cualquier selección parcial del mismo capítulo. Las exclusiones solo afectan a candidatos de la unión y los conservan en revisión para reactivarlos. El constructor y el borrador comparten esta resolución.
 - `buildStarterCatalog({ tradeIds, excludedChapterIds, excludedItemCodes, priceAdjustment })` → `ConstructionDocument` (base de precios) más resumen (capítulos, partidas, rango de precios). Puro, sin I/O, redondeo con `budgetMath`. Límite de tamaño comprobado por test frente a `CONTENT_CHUNK_BYTES × MAX_CONTENT_CHUNKS`.
 - Test de ida y vuelta: el documento de cada oficio se serializa a `.bc3` con `serializeBc3`, se vuelve a leer con `parseBc3` y coincide (la base se puede descargar como BC3 desde Catálogo con el export ya existente).
+- [Plan editorial del catálogo](plans/2026-11-29-bg-015-ampliacion-catalogo.md): objetivo, oleadas, fuentes, puerta de aceptación y evidencia. La PWA solo carga `demoCatalogV2.ts` al compilar con `VITE_STARTER_RELEASE_MODE=demo` y `VITE_STARTER_DEMO_EDITION=v2`, contra un proyecto `demo-*` con emuladores en loopback. La demo conserva v1 cuando se omite la edición. `off` no empaqueta ninguna edición ni expone `/setup`; la edición oficial sigue sin aprobarse. Véase la [guía del preview aislado](plans/bg-015-demo-v2-preview.md).
 
 ### Estado compartido (`@bg/app-core`)
 
 - `createSetupStore` sobre `zustand/vanilla` (patrón de BG-014): paso, oficios, exclusiones, ajuste, estado de importación y error. Persistencia del borrador con el puerto de almacenamiento offline por UID (`localStorage` en web, MMKV de la cuenta en móvil; se borra en `resetSession`).
-- `completeSetup()`: comprueba conexión y sesión, llama a `catalogStore.importDocument(buildStarterCatalog(...))`, guarda en el perfil `trades` y `setup = { status: 'completed', version, completedAt }` y limpia el borrador. `skipSetup()` guarda `setup = { status: 'skipped' }`. Protección contra doble ejecución y revisión de sesión como en el asistente de BG-008.
+- `completeSetup()`: comprueba conexión, revisión de sesión y revisión del catálogo; usa la sobrecarga `catalogStore.importDocument(document, request)` para confirmar el catálogo, los `trades` y `setup = { status: 'completed', version, completedAt }` en la misma transacción. `skipSetup()` confirma `setup = { status: 'skipped' }` solo cuando el alta sigue pendiente. Se bloquean envíos simultáneos; los errores conservan el borrador y las respuestas perdidas se reconcilian en servidor antes de repetir una escritura. En conflicto se revisa el catálogo actualizado y se confirma de nuevo.
 - `needsSetup(profile, catalog)`: selector puro con la condición común.
 
 ### Siembra y perfil
@@ -160,7 +162,8 @@ Reglas de comportamiento:
 ### Web
 
 - `src/pages/setup/` con la página y sus pasos; feature `src/features/company-setup/` con los componentes reutilizables (tarjeta de oficio, revisión de capítulos) que también usa el importador de Catálogo.
-- `AuthGuard`/`ProtectedLayout` redirigen a `/setup` cuando `needsSetup`; `/setup` redirige a `/budgets` si ya no aplica. El tour se marca pendiente al terminar u omitir el asistente, no al registrarse.
+- `AuthGuard`/`ProtectedLayout` redirigen a `/setup` cuando `needsSetup`; `/setup` redirige a `/budgets` si ya no aplica. Al salir del resumen tras completar u omitir el alta, se marca `after-setup` por UID en esa pestaña. Se consume al acceder a `/budgets`, sin desviar al usuario desde Catálogo o el editor. Esta variante omite la parada del importador y conserva «Mi empresa»; la guía manual de Ayuda conserva todas las paradas.
+- Con un snapshot starter habilitado, Catálogo y Ayuda enlazan al asistente manual. Catálogo muestra además una invitación mientras falte `profile.setup`. La revisión separa las coincidencias ya presentes y muestra su tarifa actual, incluido un precio propio de 0 €; el ajuste de zona solo se aplica a nuevas partidas. Si no queda ninguna partida nueva seleccionada, no se confirma ni se escribe en el catálogo o el perfil. Salir sin guardar conserva el borrador y vuelve a un destino interno permitido.
 - Ilustraciones en `src/shared/assets/trades/` (D6); el resto con primitivas de `src/shared/ui` y tokens.
 
 ### App Expo
@@ -207,7 +210,7 @@ Reglas de comportamiento:
 - Unitarios (`packages/app-core`): `needsSetup`, `completeSetup` (conexión, sesión obsoleta, doble ejecución, error con selección conservada), `skipSetup`, persistencia del borrador y limpieza en `resetSession`.
 - Reglas: casos de `validProfile` con `trades` y `setup` en `pnpm test:rules`.
 - Formulario: unitarios del cálculo con servicios y estancias mezclados, validación del esquema 3, propuesta de configuración desde `trades` y `describeLeadSelection`; integración de Functions (`pnpm test:integration`) para esquemas 1, 2 y 3, límites, respuesta pública sin datos internos y anonimización de `details`; E2E de configurar como electricista, publicar, enviar una solicitud y verla en Solicitudes.
-- Web (Vitest + Testing Library): pasos, contador, accesibilidad de tarjetas. E2E Playwright con emuladores: alta → asistente → importación → presupuesto con precios; omitir y reabrir desde Catálogo; recarga a mitad; móvil 390 px.
+- Web: Vitest comprueba que la URL no puede saltar pasos ni elegir un retorno arbitrario. Playwright contra emuladores comprueba alta → selección múltiple → exclusión y ajuste → recarga → importación → presupuesto guiado con precio, y cubre cuenta anterior, desconexión, conflicto, omisión, teclado y anchos 320/390/1440 px. La reapertura desde la interfaz de Catálogo y Ayuda corresponde a 2B.
 - App (Jest + RNTL): pantallas y guard. Flujo Maestro `setup-wizard` contra emuladores `demo-*`.
 
 ## Plan

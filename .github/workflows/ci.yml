@@ -43,6 +43,10 @@ jobs:
     # App nativa (apps/mobile): sin builds nativos, sólo TypeScript y Jest.
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -52,4 +56,5 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @bg/mobile typecheck
-      - run: pnpm --filter @bg/mobile test
+      - run: pnpm --filter @bg/mobile test --preset jest-expo/${{ matrix.platform }} --runInBand --showConfig
+      - run: pnpm --filter @bg/mobile test --preset jest-expo/${{ matrix.platform }} --runInBand

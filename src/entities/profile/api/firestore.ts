@@ -10,4 +10,4 @@ const repository = createProfileRepository({
   guardMutation: guardNetworkMutation,
 });
 
-export const { fetchProfile, saveProfile } = repository;
+export const { fetchProfile, saveProfile, skipSetup } = repository;

@@ -32,9 +32,10 @@ jest.mock('expo-image-manipulator', () => ({
   },
 }));
 
-import { networkStore } from '@bg/app-core/network';
+import { markNetworkAvailable, networkStore } from '@bg/app-core/network';
 import {
   deleteOfflineUserData,
+  flushOfflineSnapshots,
   readOfflineValue,
   writeOfflineValue,
 } from '@bg/app-core/offlineStateCache';
@@ -47,7 +48,10 @@ import { accountOfKey, mmkvKeyValueStore } from '../src/platform/keyValueStore';
 import { deleteUserStorage, userStorage } from '../src/platform/userStorage';
 
 const stop = installNativePlatform();
-afterAll(() => stop());
+afterAll(() => {
+  flushOfflineSnapshots();
+  stop();
+});
 
 describe('MMKV como KeyValueStore de la caché offline', () => {
   it('guarda cada clave de cuenta en el MMKV de su UID', async () => {
@@ -69,7 +73,7 @@ describe('MMKV como KeyValueStore de la caché offline', () => {
     await writeOfflineValue('session:carol:projects', { projects: ['c'] });
     await writeOfflineValue('session:dave:projects', { projects: ['d'] });
 
-    deleteUserStorage('carol');
+    await deleteUserStorage('carol');
 
     await expect(mmkvKeyValueStore.get('session:carol:projects')).resolves.toBeUndefined();
     await expect(readOfflineValue('session:dave:projects')).resolves.toEqual({ projects: ['d'] });
@@ -118,7 +122,9 @@ describe('NetInfo como ConnectivityPort', () => {
     mockNetInfoListeners.forEach((listener) =>
       listener({ isConnected: true, isInternetReachable: true }),
     );
-    expect(networkStore.getState()).toMatchObject({ online: true, recoverySource: 'browser' });
+    expect(networkStore.getState()).toMatchObject({ online: false, browserOnline: true });
+    markNetworkAvailable();
+    expect(networkStore.getState()).toMatchObject({ online: true, recoverySource: 'request' });
   });
 });
 

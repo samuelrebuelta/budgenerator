@@ -210,6 +210,56 @@ describe('accepted budget conversion', () => {
     expect(voided.project.completedAt).toBe('2020-05-05');
   });
 
+  it('confirms the whole D4 progress map, including a remote chapter and voided history', async () => {
+    const db = alice();
+    const api = createProjectFirestoreApi(db);
+    const remote = createProjectFirestoreApi(alice());
+    const first = addChapter(createEmptyDocument('budget', { clientName: 'Cliente' }), 'A');
+    const marked = addItem(first.document, first.chapterId, {
+      description: 'Partida A',
+      quantity: 1,
+      price: 10,
+    });
+    const second = addChapter(marked.document, 'B');
+    const document = addItem(second.document, second.chapterId, {
+      description: 'Partida B',
+      quantity: 1,
+      price: 20,
+    }).document;
+    await env.withSecurityRulesDisabled(async (ctx) =>
+      seedBudget(ctx.firestore(), 'alice', 'source', {}, document),
+    );
+    await createBudgetAcceptanceApi(db).acceptBudget('alice', 'source', acceptedAt, 1);
+    const { projectId } = await api.convertBudgetToProject('alice', 'source');
+    const a = document.tree[0]!.children[0]!.id;
+    const b = document.tree[1]!.children[0]!.id;
+    const desired = { completed: true, completionDate: acceptedAt };
+    await api.setTaskCompletion('alice', projectId, first.chapterId, a, desired);
+    await remote.toggleTask('alice', projectId, second.chapterId, b);
+    await remote.setTaskCompletionDate('alice', projectId, second.chapterId, b, '2020-05-04');
+    const supplement = await remote.addSupplement('alice', projectId, 'void-history', {
+      description: 'Trabajo extra',
+      quantity: 1,
+      unit: 'ud',
+      unitPrice: 40,
+    });
+    const extra = supplement.workItem.tasks[0]!.id;
+    await remote.setTaskCompletion('alice', projectId, supplement.workItem.id, extra, desired);
+    await remote.voidSupplement('alice', projectId, 'void-history', 'Cancelada');
+
+    const receipt = await api.setTaskCompletion('alice', projectId, first.chapterId, a, {
+      completed: true,
+      completionDate: '2020-05-05',
+    });
+    expect(receipt.project).toMatchObject({ completedConcepts: 2, percent: 100 });
+    expect(receipt.completed).toEqual({ [a]: acceptedAt, [b]: '2020-05-04', [extra]: acceptedAt });
+    const fresh = await api.fetchProjectForTaskConfirmation('alice', projectId);
+    expect(fresh.workItems[2]).toMatchObject({
+      voidedAt: expect.any(String),
+      tasks: [{ id: extra, completedAt: acceptedAt }],
+    });
+  });
+
   it('converts a budget with 200 chapters in one atomic operation', async () => {
     let document = createEmptyDocument('budget', { clientName: 'C', address: 'Obra' });
     for (let index = 0; index < 200; index++) {

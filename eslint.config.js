@@ -22,6 +22,9 @@ const arbitraryColor = {
     'Literal[value=/\\[#[0-9a-fA-F]{3,8}\\]/], TemplateElement[value.raw=/\\[#[0-9a-fA-F]{3,8}\\]/]',
   message: 'Usa los tokens de color del @theme (bg-surface, text-ink-muted…) en lugar de hex.',
 };
+const expoRouterImperativeModules =
+  /expo-router\/build(?:\/(?:index|exports|imperative-api|global-state\/(?:router|routing|routingQueueContext))(?:\.js)?)?/;
+const expoRouterDynamicSource = `/^(?:expo-router|${expoRouterImperativeModules.source})$/`;
 
 export default defineConfig([
   globalIgnores([
@@ -191,6 +194,38 @@ export default defineConfig([
       'react-refresh/only-export-components': [
         'error',
         { allowConstantExport: true, allowExportNames: ['unstable_settings'] },
+      ],
+    },
+  },
+  {
+    files: ['apps/mobile/{app,src}/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'expo-router',
+              importNames: ['router'],
+              message: 'Usa useRouter() para navegar con la cola del árbol de React.',
+            },
+          ],
+          patterns: [
+            {
+              regex: `^${expoRouterImperativeModules.source}$`,
+              message:
+                'No uses el puente interno de Expo Router. Importa useRouter desde expo-router.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          // Contextual navigation uses a statically imported hook, not a dynamically loaded namespace.
+          selector: `ImportExpression:matches([source.value=${expoRouterDynamicSource}], [source.expressions.length=0][source.quasis.0.value.cooked=${expoRouterDynamicSource}])`,
+          message: 'Importa useRouter desde expo-router de forma estática.',
+        },
       ],
     },
   },

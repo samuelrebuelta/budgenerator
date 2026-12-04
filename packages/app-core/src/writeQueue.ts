@@ -11,6 +11,7 @@ interface Entry<T> {
 /** Coalesce by document, serialize requests, retain failed values for explicit retry. */
 export class WriteQueue<T> {
   private entries = new Map<string, Entry<T>>();
+  private generation = 0;
   private namespace: string;
   private write: (key: string, value: T) => Promise<void>;
   private delay: number;
@@ -28,7 +29,7 @@ export class WriteQueue<T> {
       this.entries.set(key, entry);
     }
     entry.value = value;
-    entry.revision += 1;
+    entry.revision = ++this.generation;
     clearTimeout(entry.timer);
     syncStatus(this.namespace + key, true);
     entry.timer = setTimeout(() => {
@@ -62,14 +63,23 @@ export class WriteQueue<T> {
   async flush() {
     await Promise.all([...this.entries].map(([key, entry]) => this.run(key, entry)));
   }
+  hasPending(key: string) {
+    return this.entries.has(key);
+  }
+  pendingGeneration(key: string) {
+    const entry = this.entries.get(key);
+    return entry?.cancelled ? undefined : entry?.revision;
+  }
   async cancel(key: string) {
     const entry = this.entries.get(key);
     if (!entry) return;
     entry.cancelled = true;
     clearTimeout(entry.timer);
     await entry.running?.catch(() => {});
-    this.entries.delete(key);
-    syncStatus(this.namespace + key, false);
+    if (this.entries.get(key) === entry) {
+      this.entries.delete(key);
+      syncStatus(this.namespace + key, false);
+    }
   }
   clear() {
     for (const [key, entry] of this.entries) {

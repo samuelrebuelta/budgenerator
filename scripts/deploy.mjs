@@ -9,7 +9,7 @@
 //          functions:deleteAccount is a standalone, production-only selector.
 // alias:   a key of .firebaserc ("default" = production, "staging" = staging).
 //
-// Guardrails, in order: known targets and project, clean Git tree, production only
+// Guardrails, in order: known targets and project, starter release, clean Git tree, production only
 // from an up-to-date `main`, CI or local checks, functions build,
 // web build with the target project's env, and a bundle check of the projectId.
 import { spawnSync } from 'node:child_process';
@@ -20,6 +20,7 @@ import {
   validateBuildEnv,
   verifyBundle,
 } from './check-deploy.mjs';
+import { validateStarterDeploy } from './check-starter-release.mjs';
 
 const TARGETS = {
   hosting: 'hosting',
@@ -74,6 +75,13 @@ const targets = requested.includes('all') ? Object.keys(TARGETS) : requested;
 const includesFunctions = deleteAccountOnly || targets.includes('functions');
 
 const { projectId, mode } = await resolveProject(alias);
+const buildEnv = loadBuildEnv(mode);
+try {
+  // Pin the validated default too: Vite must not pick up a different mode from another .env file.
+  buildEnv.VITE_STARTER_RELEASE_MODE = validateStarterDeploy(buildEnv);
+} catch (error) {
+  fail(error.message);
+}
 const production = alias === 'default';
 if (deleteAccountOnly && projectId !== 'budgenerator')
   fail(`${DELETE_ACCOUNT} solo se puede desplegar en budgenerator.`);
@@ -133,7 +141,7 @@ if (production && targets.includes('hosting')) {
 }
 
 // 3. Web env for the target project, validated before spending time on tests.
-const env = targets.includes('hosting') ? loadBuildEnv(mode) : undefined;
+const env = targets.includes('hosting') ? buildEnv : undefined;
 if (env) validateBuildEnv(env, projectId);
 
 // 4. Tests and builds. Rules tests use the alternative emulator ports.

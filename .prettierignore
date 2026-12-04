@@ -10,3 +10,5 @@ apps/mobile/ios/
 apps/mobile/android/
 apps/mobile/.expo/
 apps/mobile/expo-env.d.ts
+# C sources included by the native journal modules; Prettier would parse them as HTML.
+apps/mobile/modules/**/*.inc

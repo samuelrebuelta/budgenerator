@@ -1,0 +1,39 @@
+{
+  "task": "BG-018 C2 · ruta nativa del borrador protegido BC3",
+  "designSession": "ses_dd3bb61a7ffeLBvPU4sG1jnc51",
+  "worktree": "budgenerator-candidata",
+  "baseCommit": "44b7b13f264cee732e15cbcacf27c1070fd809ce",
+  "baseline": "Estado local de la candidata, con cambios anteriores sin commit; los hashes son de los archivos finales del tramo, no un patch contra HEAD.",
+  "runtime": "OFF sin binding; solo integración en host, con red denegada durante Jest y Vitest, sin servicios o dispositivos",
+  "route": "/budgets/bc3-draft",
+  "draftKey": "budget:bc3",
+  "sha256": {
+    "apps/mobile/app/(app)/(tabs)/budgets/_layout.tsx": "38c4dd3fc6582fb9392b6e74f895998408702c3cc82124e3caf3894014528b6c",
+    "apps/mobile/app/(app)/(tabs)/budgets/index.tsx": "771242f43db535c0c4879de8db7da17ceaf83bc2ac5881c1ad23f9bd5296180c",
+    "apps/mobile/app/(app)/(tabs)/budgets/bc3-draft.tsx": "5b05c5eeaa158ea9c77d5c8ea161cf28d9f6f9e968e37e22d784d353031bb409",
+    "apps/mobile/src/features/budgets/BudgetEditor.tsx": "339a04fb5eec4b1248375835253376b20946d02538c9d0056b7567b3859255cf",
+    "apps/mobile/src/features/budgets/BudgetInfoFields.tsx": "80eb462f215fe6aaf22ca2d50e658c34f4d4b0af094f73bf4066b75bedd31d61",
+    "apps/mobile/src/features/budgets/ProtectedBudgetScreen.tsx": "f6265d7df51c90212faceb3c76ea828ee487d6d236c24a8ca5b7b9af661d8d85",
+    "apps/mobile/src/platform/protectedBudgetBinding.ts": "76e7195aaa49cbc35225b6dbd1b013cab8cc9b010084f94b98109d7843df81df",
+    "apps/mobile/src/session/deviceSession.ts": "468e63a1c3da4e91e45e0f48b38c4756718c0645858871aea1d11bb48f67c1b9",
+    "apps/mobile/tests/protectedBudgetDraft.test.tsx": "3841b2e9f8b4f09d89db560898b7f2a57aa3f96dffd603bf4192bd29d924eb97",
+    "docs/plan.md": "5e7e811ca2834a05ab03ac35cfa5b7c205c715d789eb3dee16d631cbefd524dd",
+    "docs/state-and-cache.md": "de91f7435da375690aaf808a0cbd3e26be8a548e85fbb9ad135c3a62834971f6",
+    "docs/specs/plans/bg-018-protected-draft-client-slice2a.md": "718a7366352b45b5044a251c2fd223e144b3a77302a59726a47ec12664a06de8",
+    "docs/specs/plans/bg-018-protected-draft-mobile.md": "7c1566621a060057b17258241c2316565ee121a915d7b055c2542dd8c735b7b2"
+  },
+  "verification": {
+    "red": "Jest iOS: 8/8 fallaron con ruta/entrada todavía ausentes. Jest Android: la regresión de vista previa invalidada falló antes de ligar la selección a su consulta (1 RED, 11 pases).",
+    "pnpm --filter @bg/mobile test --preset jest-expo/ios --runInBand protectedBudgetDraft.test.tsx": "14/14",
+    "pnpm --filter @bg/mobile test --preset jest-expo/android --runInBand protectedBudgetDraft.test.tsx": "14/14",
+    "pnpm --filter @bg/mobile test --preset jest-expo/ios --runInBand": "48 suites, 565/565",
+    "pnpm --filter @bg/mobile test --preset jest-expo/android --runInBand": "48 suites, 573/573",
+    "pnpm test": "1512 pasan, 4 omitidas, 1 RED del flujo ordinario: reconcilia un alta confirmada sin doble cuota al reiniciar el store (packages/app-core/tests/budgetBc3.test.ts), sin modificar ni omitir",
+    "pnpm --filter @bg/mobile typecheck": "OK",
+    "pnpm exec tsc --noEmit -p tsconfig.app.json": "OK",
+    "pnpm lint": "OK",
+    "pnpm format:check": "OK",
+    "pnpm docs:check": "69 ficheros, OK",
+    "git diff --check -- apps/mobile docs": "OK"
+  }
+}

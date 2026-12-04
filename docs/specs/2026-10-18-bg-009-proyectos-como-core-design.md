@@ -58,7 +58,7 @@ Hacer de Proyectos la entrada operativa de BudGenerator. Una reforma aceptada de
 ## Límites y riesgos
 
 - No se edita ni sustituye un presupuesto aceptado; la ampliación se añade al proyecto y no modifica el PDF original.
-- Los suplementos son registros de empresa; no incluyen firma o aceptación del cliente, facturación, pagos, costes reales, programación de obra ni colaboración multiusuario.
+- Los suplementos son registros de empresa; no incluyen firma o aceptación del cliente, facturación, costes reales, programación de obra ni colaboración multiusuario. El [registro manual de cobros ya recibidos](BG-019-pagos.md) es independiente de las ampliaciones.
 - La política de cuota no se transforma en una cuota por documentos activos: se conserva el comportamiento existente de no devolver cuota al borrar, y se añade que convertir tampoco la devuelve.
 - No se cambian importes, categorías ni precios de los catálogos privados ya guardados. Las cuentas existentes importan la base general manualmente cuando lo decidan.
 - La gráfica representa la evolución según las fechas actuales de finalización; no pretende ser una auditoría inmutable de cada cambio o reapertura de una tarea.

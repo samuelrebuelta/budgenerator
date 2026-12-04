@@ -18,7 +18,7 @@ import {
 } from 'firebase/firestore';
 import { deleteStoredDocument } from '../src/entities/construction-document/api/storage';
 import { contentOf, encodeContent } from '../src/entities/construction-document/model';
-import legacy from './fixtures/legacyBudget.json';
+import legacy from '../packages/domain/tests/fixtures/legacyBudget.json';
 import { rulesFirestore, sampleDocument, seedBudget, storedRoot, user } from './fixtures';
 
 let env: RulesTestEnvironment;

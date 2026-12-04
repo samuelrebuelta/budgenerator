@@ -1,9 +1,14 @@
 import { money, taskAmount } from '@bg/domain/lib/budgetMath';
+import { toUserMessage, UserFacingError } from '@bg/domain/lib/errors';
 import type { ConstructionDocument } from '@bg/domain/construction-document';
 import { budgetView } from '@bg/domain/budget/record';
 import type { CrewColor } from '@bg/domain/types';
 import { prepareProjectSnapshot } from '@bg/domain/project/conversion';
-import { getProjectLocalDateKey, normalizeProjectCompletionDate } from '@bg/domain/project/history';
+import {
+  getProjectLocalDateKey,
+  latestActiveCompletionDate,
+  normalizeProjectCompletionDate,
+} from '@bg/domain/project/history';
 import {
   assertValidProjectAssignmentSnapshot,
   buildProjectAssignment,
@@ -15,7 +20,6 @@ import type {
   ProjectDailyAssignmentOverride,
   Project,
   ProjectDetail,
-  ProjectProgress,
   ProjectProgressMutation,
   ProjectSupplement,
   ProjectSupplementMutation,
@@ -23,87 +27,121 @@ import type {
   ProjectSupplementVoidMutation,
   ProjectTeamScheduleData,
   ProjectTask,
-  ProjectWorkItem,
 } from '@bg/domain/project/types';
 import { buildProjectSupplement, createSupplementWorkItem } from '@bg/domain/project/supplements';
-import { buildProjectWorkItems, type ProjectProgressState } from '@bg/domain/project/structure';
-import { normalizeEstimatedEndDate } from '@bg/domain/project/estimatedEndDate';
 import {
+  buildProjectWorkItems,
+  workItemsWithCompletion,
+  type ProjectProgressState,
+} from '@bg/domain/project/structure';
+import {
+  calculateProjectProgress,
+  progressAfterWorkItemChange,
+  projectProgressPercent,
+} from '@bg/domain/project/progress';
+import { normalizeEstimatedEndDate } from '@bg/domain/project/estimatedEndDate';
+import { BudgetReadError, readBudgetContent, readBudgetRoot } from './budget.js';
+import {
+  firestoreErrorCode,
   unguardedMutation,
   type FirestoreLike,
   type FirestoreSdk,
   type MutationGuard,
+  type TransactionLike,
 } from './firestorePort.js';
 import { readStoredDocument, type BudgetRoot } from './storedDocument.js';
+
+type ProjectReadStage =
+  | 'root'
+  | 'source.link'
+  | `source.${Exclude<BudgetReadError['stage'], 'list'>}`
+  | 'supplements'
+  | 'supplementVoids'
+  | 'progress'
+  | 'assignments'
+  | 'structure';
+
+function projectReadMessage(stage: ProjectReadStage, code: string) {
+  if (code === 'pre-bc3') return 'Este proyecto pertenece al formato anterior de presupuestos.';
+  if (stage === 'source.link') return 'El presupuesto de origen no está vinculado a este proyecto.';
+  if (stage === 'source.root' && code === 'missing')
+    return 'No se ha encontrado el presupuesto de origen.';
+  if (code === 'inconsistent')
+    return 'No se ha podido leer una versión coherente del documento. Inténtalo de nuevo.';
+  if (code === 'invalid' && (stage === 'source.content' || stage === 'source.chunk'))
+    return 'El contenido del presupuesto de origen no es válido.';
+  if (code === 'invalid' && (stage === 'source.root.shape' || stage === 'source.sort'))
+    return 'Los datos del presupuesto de origen no son válidos.';
+  return toUserMessage(
+    { code },
+    {
+      fallback: 'No se ha podido cargar el proyecto. Vuelve a intentarlo.',
+      offline: 'No hay conexión con el servicio.',
+      permissionDenied: 'No tienes acceso a este proyecto.',
+    },
+  );
+}
+
+export class ProjectReadError extends UserFacingError {
+  readonly stage: ProjectReadStage;
+  readonly code: string;
+
+  constructor(stage: ProjectReadStage, code: string) {
+    super(projectReadMessage(stage, code));
+    this.name = 'ProjectReadError';
+    this.stage = stage;
+    this.code = code;
+  }
+}
+
+/** Not a full ProjectDetail: never publish it as a verified copy or use it for mutations. */
+export class LegacyProjectReadError extends ProjectReadError {
+  readonly summary: Project;
+
+  constructor(summary: Project) {
+    super('source.root', 'pre-bc3');
+    this.name = 'LegacyProjectReadError';
+    this.summary = summary;
+  }
+}
+
+async function readProjectFirestore<T>(stage: ProjectReadStage, read: () => Promise<T>) {
+  try {
+    return await read();
+  } catch (error) {
+    throw new ProjectReadError(stage, firestoreErrorCode(error));
+  }
+}
 
 function amountForCompletedTasks(tasks: ProjectTask[]) {
   return money(tasks.reduce((total, task) => total + (task.completedAt ? taskAmount(task) : 0), 0));
 }
 
-function progressAfterWorkItemChange(
-  project: Project,
-  before: ProjectWorkItem,
-  after: ProjectWorkItem,
-  completedAt: string,
-): ProjectProgress & { completedAt?: string } {
-  const completedConcepts = Math.max(
-    0,
-    Math.min(
-      project.totalConcepts,
-      project.completedConcepts +
-        after.tasks.filter((task) => task.completedAt).length -
-        before.tasks.filter((task) => task.completedAt).length,
-    ),
-  );
-  const completedAmount = money(
-    project.completedAmount +
-      amountForCompletedTasks(after.tasks) -
-      amountForCompletedTasks(before.tasks),
-  );
-  const status =
-    completedConcepts === 0
-      ? 'pending'
-      : completedConcepts === project.totalConcepts
-        ? 'completed'
-        : 'in_progress';
-  const roundedPercent =
-    project.totalConcepts === 0
-      ? 0
-      : Math.round(
-          project.mode === 'amount' && project.totalAmount > 0
-            ? (completedAmount / project.totalAmount) * 100
-            : (completedConcepts / project.totalConcepts) * 100,
-        );
-  const percent = status === 'completed' ? 100 : Math.min(99, Math.max(0, roundedPercent));
-  return {
-    mode: project.mode,
-    totalConcepts: project.totalConcepts,
-    completedConcepts,
-    totalAmount: project.totalAmount,
-    completedAmount,
-    percent: Math.max(0, Math.min(100, percent)),
-    status,
-    ...(status === 'completed' ? { completedAt: project.completedAt ?? completedAt } : {}),
-  };
+export interface DesiredTaskCompletion {
+  completed: boolean;
+  completionDate: string | null;
 }
 
-function percentage(
-  project: Project,
-  totalConcepts: number,
-  completedConcepts: number,
-  totalAmount: number,
-  completedAmount: number,
-) {
-  const roundedPercent =
-    totalConcepts === 0
-      ? 0
-      : Math.round(
-          project.mode === 'amount' && totalAmount > 0
-            ? (completedAmount / totalAmount) * 100
-            : (completedConcepts / totalConcepts) * 100,
-        );
-  const completed = totalConcepts > 0 && completedConcepts === totalConcepts;
-  return Math.max(0, Math.min(completed ? 100 : 99, roundedPercent));
+export interface TaskCompletionReceipt extends ProjectProgressMutation {
+  completed: Readonly<Record<string, string>>;
+  structure: Pick<ProjectDetail, 'workItems' | 'supplements' | 'supplementVoids'>;
+}
+
+export class ProjectTaskSyncError extends Error {
+  readonly code: 'not-found' | 'voided' | 'structure-unverified';
+
+  constructor(code: ProjectTaskSyncError['code'], message: string) {
+    super(message);
+    this.code = code;
+    this.name = 'ProjectTaskSyncError';
+  }
+}
+
+export function unverifiedTaskProgress() {
+  return new ProjectTaskSyncError(
+    'structure-unverified',
+    'No se ha podido verificar el avance del proyecto. Las partidas siguen pendientes.',
+  );
 }
 
 export interface ProjectRepositoryOptions {
@@ -401,21 +439,48 @@ export function createProjectRepository({
     supplementVoids: ProjectSupplementVoid[];
   }
 
+  async function loadLinkedBudgetDocument(uid: string, project: Project) {
+    if (
+      typeof project.sourceBudgetId !== 'string' ||
+      !project.sourceBudgetId ||
+      project.sourceBudgetId.includes('/')
+    )
+      throw new ProjectReadError('source.root', 'missing');
+    const ref = doc(database, 'users', uid, 'budgets', project.sourceBudgetId);
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const snapshot = await readProjectFirestore('source.root', () => getDoc(ref));
+        if (!snapshot.exists()) throw new ProjectReadError('source.root', 'missing');
+        const data = snapshot.data();
+        const root = readBudgetRoot(data, ref.id);
+        if (data.projectId !== project.id) throw new ProjectReadError('source.link', 'mismatch');
+        if (!root) throw new LegacyProjectReadError(project);
+        const document = await readBudgetContent(sdk, ref, root);
+        if (document) return document;
+      }
+      throw new ProjectReadError('source.chunk', 'inconsistent');
+    } catch (error) {
+      if (error instanceof BudgetReadError && error.stage !== 'list')
+        throw new ProjectReadError(`source.${error.stage}`, error.code);
+      throw error;
+    }
+  }
+
   async function loadStructure(uid: string, projectId: string): Promise<ProjectStructure | null> {
     const projectRef = doc(projectsCollection(database, uid), projectId);
-    const snapshot = await getDoc(projectRef);
+    const snapshot = await readProjectFirestore('root', () => getDoc(projectRef));
     if (!snapshot.exists()) return null;
     const project = { ...snapshot.data(), id: snapshot.id } as Project;
-    const [source, supplementsSnapshot, voidsSnapshot] = await Promise.all([
-      loadBudgetDocument(uid, project.sourceBudgetId),
-      getDocs(collection(projectRef, 'supplements')),
-      getDocs(collection(projectRef, 'supplementVoids')),
+    const document = await loadLinkedBudgetDocument(uid, project);
+    const [supplementsSnapshot, voidsSnapshot] = await Promise.all([
+      readProjectFirestore('supplements', () => getDocs(collection(projectRef, 'supplements'))),
+      readProjectFirestore('supplementVoids', () =>
+        getDocs(collection(projectRef, 'supplementVoids')),
+      ),
     ]);
-    if (source.root.projectId !== projectId)
-      throw new Error('El presupuesto de origen no está vinculado a este proyecto.');
     return {
       project,
-      document: source.document,
+      document,
       supplements: supplementsSnapshot.docs
         .map((supplement) => ({ ...supplement.data(), id: supplement.id }) as ProjectSupplement)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
@@ -430,30 +495,153 @@ export function createProjectRepository({
   }
 
   async function fetchProject(uid: string, projectId: string): Promise<ProjectDetail | null> {
+    try {
+      const projectRef = doc(projectsCollection(database, uid), projectId);
+      const structure = await loadStructure(uid, projectId);
+      if (!structure) return null;
+      const [progressSnapshot, assignmentsSnapshot] = await Promise.all([
+        readProjectFirestore('progress', () => getDoc(progressRef(uid, projectId))),
+        readProjectFirestore('assignments', () => getDocs(collection(projectRef, 'assignments'))),
+      ]);
+      const completed =
+        (progressSnapshot.data() as ProjectProgressState | undefined)?.completed ?? {};
+      const assignments = assignmentsSnapshot.docs
+        .map((assignment) => ({ ...assignment.data(), id: assignment.id }) as ProjectAssignment)
+        .sort((a, b) => a.assignedAt.localeCompare(b.assignedAt));
+      return {
+        ...structure.project,
+        workItems: buildProjectWorkItems(
+          structure.document,
+          structure.supplements,
+          structure.supplementVoids,
+          completed,
+        ),
+        assignments,
+        supplements: structure.supplements,
+        supplementVoids: structure.supplementVoids,
+      };
+    } catch (error) {
+      if (error instanceof ProjectReadError) throw error;
+      throw new ProjectReadError('structure', 'invalid');
+    }
+  }
+
+  async function withVerifiedTaskStructure<T>(
+    uid: string,
+    projectId: string,
+    operation: (
+      transaction: TransactionLike,
+      project: Project,
+      structure: TaskCompletionReceipt['structure'],
+      completed: ProjectProgressState['completed'],
+    ) => Promise<T> | T,
+  ): Promise<T> {
     const projectRef = doc(projectsCollection(database, uid), projectId);
-    const structure = await loadStructure(uid, projectId);
-    if (!structure) return null;
-    const [progressSnapshot, assignmentsSnapshot] = await Promise.all([
-      getDoc(progressRef(uid, projectId)),
-      getDocs(collection(projectRef, 'assignments')),
+    const before = await getDocFromServer(projectRef);
+    if (!before.exists())
+      throw new ProjectTaskSyncError('not-found', 'No se ha encontrado el proyecto.');
+    const expected = before.data() as Project;
+    // Both collections are append-only. Every addition/void changes the root marker atomically
+    // and each (id, action) occurs once. Fence the collection reads with that marker, not counts.
+    const [supplementDocs, voidDocs] = await Promise.all([
+      getDocsFromServer(collection(projectRef, 'supplements')),
+      getDocsFromServer(collection(projectRef, 'supplementVoids')),
     ]);
-    const completed =
-      (progressSnapshot.data() as ProjectProgressState | undefined)?.completed ?? {};
-    const assignments = assignmentsSnapshot.docs
-      .map((assignment) => ({ ...assignment.data(), id: assignment.id }) as ProjectAssignment)
-      .sort((a, b) => a.assignedAt.localeCompare(b.assignedAt));
-    return {
-      ...structure.project,
-      workItems: buildProjectWorkItems(
-        structure.document,
-        structure.supplements,
-        structure.supplementVoids,
+    const supplements = supplementDocs.docs
+      .map((item) => ({ ...item.data(), id: item.id }) as ProjectSupplement)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const supplementVoids = voidDocs.docs.map((item) => item.data() as ProjectSupplementVoid);
+    return runTransaction(database, async (transaction) => {
+      const [root, state] = await Promise.all([
+        transaction.get(projectRef),
+        transaction.get(progressRef(uid, projectId)),
+      ]);
+      if (!root.exists())
+        throw new ProjectTaskSyncError('not-found', 'No se ha encontrado el proyecto.');
+      const project = { ...root.data(), id: root.id } as Project;
+      if (
+        project.sourceBudgetId !== expected.sourceBudgetId ||
+        project.lastSupplementId !== expected.lastSupplementId ||
+        project.lastSupplementAction !== expected.lastSupplementAction ||
+        (project.lastSupplementId &&
+          !supplements.some(({ id }) => id === project.lastSupplementId)) ||
+        (project.lastSupplementAction === 'voided' &&
+          !supplementVoids.some(({ supplementId }) => supplementId === project.lastSupplementId))
+      )
+        throw unverifiedTaskProgress();
+      const source = await readStoredDocument<BudgetRoot>(
+        { ...sdk, getDoc: (reference) => transaction.get(reference) },
+        doc(database, 'users', uid, 'budgets', project.sourceBudgetId),
+      );
+      if (!source || source.root.projectId !== projectId) throw unverifiedTaskProgress();
+      const workItems = buildProjectWorkItems(source.document, supplements, supplementVoids, {});
+      const completed = (state.data() as ProjectProgressState | undefined)?.completed ?? {};
+      const taskIds = new Set(workItems.flatMap(({ tasks }) => tasks.map(({ id }) => id)));
+      const voidIds = new Set(supplementVoids.map(({ supplementId }) => supplementId));
+      const supplementIds = new Set(supplements.map(({ id }) => id));
+      const totalAmount = money(
+        calculateProjectProgress(workItems.filter((item) => !item.supplementId)).totalAmount +
+          supplements.reduce((sum, item) => sum + (voidIds.has(item.id) ? 0 : item.subtotal), 0),
+      );
+      const populated = workItemsWithCompletion(workItems, completed);
+      const progress = calculateProjectProgress(populated);
+      if (
+        supplementVoids.some(({ supplementId }) => !supplementIds.has(supplementId)) ||
+        Object.entries(completed).some(
+          ([id, date]) =>
+            !taskIds.has(id) || typeof date !== 'string' || !Number.isFinite(Date.parse(date)),
+        ) ||
+        populated.filter((item) => !item.voidedAt).length !== project.workItemCount ||
+        progress.totalConcepts !== project.totalConcepts ||
+        totalAmount !== project.totalAmount ||
+        progress.completedConcepts !== project.completedConcepts ||
+        progress.completedAmount !== project.completedAmount ||
+        projectProgressPercent(
+          project.mode,
+          progress.totalConcepts,
+          progress.completedConcepts,
+          totalAmount,
+          progress.completedAmount,
+        ) !== project.percent ||
+        progress.status !== project.status
+      )
+        throw unverifiedTaskProgress();
+      return operation(
+        transaction,
+        project,
+        { workItems, supplements, supplementVoids },
         completed,
-      ),
-      assignments,
-      supplements: structure.supplements,
-      supplementVoids: structure.supplementVoids,
-    };
+      );
+    });
+  }
+
+  /** Revalidation for D4 only: never returns a cached or mixed root/progress/structure. */
+  async function fetchProjectForTaskConfirmation(
+    uid: string,
+    projectId: string,
+  ): Promise<ProjectDetail> {
+    const projectRef = doc(projectsCollection(database, uid), projectId);
+    const assignmentRef = doc(projectRef, 'assignmentState', 'current');
+    const before = await getDocFromServer(assignmentRef);
+    const assignmentRevision = before.data()?.revision ?? 0;
+    const assignmentDocs = await getDocsFromServer(collection(projectRef, 'assignments'));
+    return withVerifiedTaskStructure(
+      uid,
+      projectId,
+      async (transaction, project, structure, completed) => {
+        const current = await transaction.get(assignmentRef);
+        if ((current.data()?.revision ?? 0) !== assignmentRevision) throw unverifiedTaskProgress();
+        const assignments = assignmentDocs.docs
+          .map((item) => ({ ...item.data(), id: item.id }) as ProjectAssignment)
+          .sort((a, b) => a.assignedAt.localeCompare(b.assignedAt));
+        return {
+          ...project,
+          ...structure,
+          workItems: workItemsWithCompletion(structure.workItems, completed),
+          assignments,
+        };
+      },
+    );
   }
 
   async function addAssignment(
@@ -673,6 +861,77 @@ export function createProjectRepository({
     });
   }
 
+  /** Applies a desired state, not a toggle: replay after an uncertain commit is safe. */
+  async function setTaskCompletion(
+    uid: string,
+    projectId: string,
+    workItemId: string,
+    taskId: string,
+    desired: DesiredTaskCompletion,
+  ): Promise<TaskCompletionReceipt> {
+    const projectRef = doc(projectsCollection(database, uid), projectId);
+    const stateRef = progressRef(uid, projectId);
+    const changedAt = new Date().toISOString();
+    return withVerifiedTaskStructure(
+      uid,
+      projectId,
+      (transaction, project, structure, completed) => {
+        const item = structure.workItems.find((candidate) => candidate.id === workItemId);
+        const workItem = item && workItemsWithCompletion([item], completed)[0];
+        const task = workItem?.tasks.find((candidate) => candidate.id === taskId);
+        if (!workItem || !task)
+          throw new ProjectTaskSyncError('not-found', 'No se ha encontrado la partida.');
+        if (workItem.voidedAt)
+          throw new ProjectTaskSyncError('voided', 'Esta ampliación está anulada.');
+        if (!!task.completedAt === desired.completed)
+          return { project, workItem, completed, structure };
+
+        const nextTask = { ...task };
+        const nextCompleted = { ...completed };
+        if (desired.completed) {
+          if (!desired.completionDate || !Number.isFinite(Date.parse(desired.completionDate)))
+            throw new Error('La fecha de finalización no es válida.');
+          nextTask.completedAt = desired.completionDate;
+          nextCompleted[taskId] = desired.completionDate;
+        } else {
+          delete nextTask.completedAt;
+          delete nextCompleted[taskId];
+        }
+        const nextWorkItem = {
+          ...workItem,
+          tasks: workItem.tasks.map((candidate) =>
+            candidate.id === taskId ? nextTask : candidate,
+          ),
+        };
+        const progress = progressAfterWorkItemChange(
+          project,
+          workItem,
+          nextWorkItem,
+          desired.completionDate ?? changedAt,
+        );
+        const completedAt =
+          progress.status === 'completed'
+            ? latestActiveCompletionDate(
+                workItemsWithCompletion(structure.workItems, nextCompleted),
+              )
+            : undefined;
+        const nextProject = { ...project, ...progress, completedAt };
+        if (!completedAt) delete nextProject.completedAt;
+        transaction.set(stateRef, { completed: nextCompleted, updatedAt: changedAt });
+        transaction.update(projectRef, {
+          ...progress,
+          completedAt: completedAt ?? deleteField(),
+        });
+        return {
+          project: nextProject,
+          workItem: nextWorkItem,
+          completed: nextCompleted,
+          structure,
+        };
+      },
+    );
+  }
+
   async function completeWorkItem(
     uid: string,
     projectId: string,
@@ -848,8 +1107,8 @@ export function createProjectRepository({
           : completedConcepts === totalConcepts
             ? 'completed'
             : 'in_progress';
-      const percent = percentage(
-        project,
+      const percent = projectProgressPercent(
+        project.mode,
         totalConcepts,
         completedConcepts,
         totalAmount,
@@ -972,8 +1231,8 @@ export function createProjectRepository({
         completedConcepts,
         totalAmount,
         completedAmount,
-        percent: percentage(
-          project,
+        percent: projectProgressPercent(
+          project.mode,
           totalConcepts,
           completedConcepts,
           totalAmount,
@@ -1009,6 +1268,7 @@ export function createProjectRepository({
     convertBudgetToProject: guardNetworkMutation(convertBudgetToProject),
     fetchProjects,
     fetchProject,
+    fetchProjectForTaskConfirmation,
     fetchTeamSchedule,
     saveDailyAssignments: guardNetworkMutation(saveDailyAssignments),
     removeDailyAssignmentOverride: guardNetworkMutation(removeDailyAssignmentOverride),
@@ -1017,6 +1277,7 @@ export function createProjectRepository({
     addAssignment: guardNetworkMutation(addAssignment),
     removeAssignment: guardNetworkMutation(removeAssignment),
     toggleTask: guardNetworkMutation(toggleTask),
+    setTaskCompletion,
     completeWorkItem: guardNetworkMutation(completeWorkItem),
     setTaskCompletionDate: guardNetworkMutation(setTaskCompletionDate),
     setWorkItemCompletionDate: guardNetworkMutation(setWorkItemCompletionDate),

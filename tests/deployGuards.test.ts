@@ -81,6 +81,7 @@ describe('deploy CLI', () => {
   const commands: string[] = [];
   let ciSha: string;
   let conclusion: string;
+  let buildEnv: Record<string, string>;
   let ciStatus: number;
   let branch: string;
   let originHead: string;
@@ -106,6 +107,7 @@ describe('deploy CLI', () => {
     commands.length = 0;
     ciSha = head;
     conclusion = 'success';
+    buildEnv = {};
     ciStatus = 0;
     branch = 'main';
     originHead = head;
@@ -114,7 +116,7 @@ describe('deploy CLI', () => {
     vi.doMock('../scripts/check-deploy.mjs', () => ({
       resolveProject: async () => ({ projectId, mode: 'production' }),
       pendingLegalData: async () => [],
-      loadBuildEnv: () => env,
+      loadBuildEnv: () => buildEnv,
       validateBuildEnv: () => {},
       verifyBundle: async () => ({ files: 1 }),
     }));
@@ -184,6 +186,20 @@ describe('deploy CLI', () => {
       'pnpm exec firebase deploy --project budgenerator --only functions --force --non-interactive',
     );
   });
+
+  it.each(['demo', 'official'])(
+    'never bypasses the starter guard for %s with CI or force flags',
+    async (mode) => {
+      buildEnv = {
+        VITE_STARTER_RELEASE_MODE: mode,
+        VITE_FIREBASE_PROJECT_ID: 'demo-cimbra',
+        VITE_USE_FIREBASE_EMULATORS: 'true',
+      };
+      await expect(deploy('--force', '--non-interactive')).rejects.toThrow('Despliegue bloqueado');
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining('BG-015'));
+      expect(commands).toEqual([]);
+    },
+  );
 
   const narrow = 'functions:deleteAccount';
   it('builds Functions and deploys exactly deleteAccount for green CI on the current main', async () => {

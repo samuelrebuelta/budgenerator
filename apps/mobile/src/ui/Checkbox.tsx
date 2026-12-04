@@ -1,30 +1,44 @@
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { colors, radii, spacing } from '@bg/ui-tokens';
-import { Icon } from './Icon';
+import { Checkmark } from './Checkmark';
+import { touchTarget } from './platform';
+import { useCheckmarkFeedback } from './useCheckmarkFeedback';
 
 export interface CheckboxProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   /** Accessible name; the visible label may contain links. */
   accessibilityLabel: string;
+  disabled?: boolean;
   children: ReactNode;
 }
 
-/** Checkbox with a 44 pt target and a label that can hold inline links. */
-export function Checkbox({ checked, onChange, accessibilityLabel, children }: CheckboxProps) {
+/** Checkbox with a platform-sized touch target and a label that can hold inline links. */
+export function Checkbox({
+  checked,
+  onChange,
+  accessibilityLabel,
+  disabled = false,
+  children,
+}: CheckboxProps) {
+  const { scale, confirmCheck } = useCheckmarkFeedback(checked);
   return (
     <View style={styles.row}>
       <Pressable
         accessibilityRole="checkbox"
         accessibilityLabel={accessibilityLabel}
-        accessibilityState={{ checked }}
-        hitSlop={8}
-        onPress={() => onChange(!checked)}
+        accessibilityState={{ checked, disabled }}
+        disabled={disabled}
+        onPress={() => {
+          if (disabled) return;
+          onChange(!checked);
+          confirmCheck(!checked);
+        }}
         style={styles.target}
       >
         <View style={[styles.box, checked && styles.boxChecked]}>
-          {checked ? <Icon name="check" size={14} color={colors['on-primary']} /> : null}
+          {checked ? <Checkmark scale={scale} /> : null}
         </View>
       </Pressable>
       <View style={styles.label}>{children}</View>
@@ -34,7 +48,12 @@ export function Checkbox({ checked, onChange, accessibilityLabel, children }: Ch
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing[1] },
-  target: { width: 32, minHeight: 32, alignItems: 'flex-start', justifyContent: 'flex-start' },
+  target: {
+    width: touchTarget,
+    minHeight: touchTarget,
+    alignItems: 'flex-start',
+    justifyContent: 'flex-start',
+  },
   box: {
     marginTop: 2,
     width: 20,

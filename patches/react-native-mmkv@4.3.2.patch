@@ -1,0 +1,353 @@
+diff --git a/lib/createMMKV/createMMKV.d.ts b/lib/createMMKV/createMMKV.d.ts
+index 32f035613871d4e250acc270a47f1bc4c32dbc59..08e1303a6b3e7c216127f9b78c441d7ccd9a6ed4 100644
+--- a/lib/createMMKV/createMMKV.d.ts
++++ b/lib/createMMKV/createMMKV.d.ts
+@@ -1,3 +1,5 @@
+ import type { MMKV } from '../specs/MMKV.nitro';
+ import type { Configuration } from '../specs/MMKVFactory.nitro';
++/** Detach AppState callbacks before disposing the hybrid and deleting its storage. */
++export declare function removeMMKVAppStateListeners(mmkv: MMKV): void;
+ export declare function createMMKV(configuration?: Configuration): MMKV;
+diff --git a/lib/createMMKV/createMMKV.js b/lib/createMMKV/createMMKV.js
+index a0a517bd1fa97451752cde2e15508622622d7e8f..a3548e129b2e3e183a70eaad68980f39408efcdb 100644
+--- a/lib/createMMKV/createMMKV.js
++++ b/lib/createMMKV/createMMKV.js
+@@ -1,9 +1,47 @@
+-import { Platform } from 'react-native';
+-import { addMemoryWarningListener } from '../addMemoryWarningListener/addMemoryWarningListener';
+-import { addContentChangedListener } from '../addContentChangedListener/addContentChangedListener';
++import { AppState, Platform } from 'react-native';
+ import { isTest } from '../isTest';
+ import { createMockMMKV } from './createMockMMKV';
+ import { getMMKVFactory, getPlatformContext } from '../getMMKVFactory';
++const subscriptions = new WeakMap();
++let finalization;
++/** Detach AppState callbacks before disposing the hybrid and deleting its storage. */
++export function removeMMKVAppStateListeners(mmkv) {
++    subscriptions.get(mmkv)?.();
++    subscriptions.delete(mmkv);
++}
++function subscribeToAppState(mmkv) {
++    if (subscriptions.has(mmkv))
++        return;
++    const canUseWeakRef = global.WeakRef != null && global.FinalizationRegistry != null;
++    const weak = canUseWeakRef ? new WeakRef(mmkv) : undefined;
++    let strong = canUseWeakRef ? undefined : mmkv;
++    let cancelled = false;
++    const current = () => (cancelled ? undefined : weak?.deref() ?? strong);
++    const memory = AppState.addEventListener('memoryWarning', () => current()?.trim());
++    const content = AppState.addEventListener('change', (state) => {
++        if (state === 'active')
++            current()?.checkContentChanged();
++    });
++    const cancel = () => {
++        if (cancelled)
++            return;
++        cancelled = true;
++        strong = undefined;
++        if (canUseWeakRef)
++            finalization?.unregister(content);
++        try {
++            memory.remove();
++        }
++        finally {
++            content.remove();
++        }
++    };
++    if (canUseWeakRef) {
++        finalization ??= new FinalizationRegistry((cleanup) => cleanup());
++        finalization.register(mmkv, cancel, content);
++    }
++    subscriptions.set(mmkv, cancel);
++}
+ export function createMMKV(configuration) {
+     if (isTest()) {
+         // In a test environment, we mock the MMKV instance.
+@@ -25,9 +63,6 @@ export function createMMKV(configuration) {
+     }
+     // Creates the C++ MMKV HybridObject
+     const mmkv = factory.createMMKV(config);
+-    // Add a hook that trims the storage when we get a memory warning
+-    addMemoryWarningListener(mmkv);
+-    // Check for updates from app extensions/App Clips/background services when the app becomes active
+-    addContentChangedListener(mmkv);
++    subscribeToAppState(mmkv);
+     return mmkv;
+ }
+diff --git a/lib/createMMKV/createMMKV.web.d.ts b/lib/createMMKV/createMMKV.web.d.ts
+index 2306641a1d84a6f38a1427f821e123694cf71c46..cad2f2e5d5e3324b60ee7d5eb1a2646f24d84df5 100644
+--- a/lib/createMMKV/createMMKV.web.d.ts
++++ b/lib/createMMKV/createMMKV.web.d.ts
+@@ -1,3 +1,4 @@
+ import type { MMKV } from '../specs/MMKV.nitro';
+ import type { Configuration } from '../specs/MMKVFactory.nitro';
++export declare function removeMMKVAppStateListeners(mmkv: MMKV): void;
+ export declare function createMMKV(config?: Configuration): MMKV;
+diff --git a/lib/createMMKV/createMMKV.web.js b/lib/createMMKV/createMMKV.web.js
+index 19dc23bf23e539ff2fe0d8387502e6724fc6e713..8a15a49b86d89c9b69ae0eb49de07c042a9d32bc 100644
+--- a/lib/createMMKV/createMMKV.web.js
++++ b/lib/createMMKV/createMMKV.web.js
+@@ -1,6 +1,9 @@
+ import { createTextDecoder } from '../web/createTextDecoder';
+ import { createTextEncoder } from '../web/createTextEncoder';
+ import { getLocalStorage, LOCAL_STORAGE_KEY_WILDCARD, } from '../web/getLocalStorage';
++export function removeMMKVAppStateListeners(_mmkv) {
++    // AppState listeners are native only.
++}
+ export function createMMKV(config = { id: 'mmkv.default' }) {
+     if (config.encryptionKey != null) {
+         throw new Error("MMKV: 'encryptionKey' is not supported on Web!");
+diff --git a/lib/createMMKV/createMockMMKV.d.ts b/lib/createMMKV/createMockMMKV.d.ts
+index f3afe8575fe5c4c13b7188a0f1341806884a6b18..35cb784dcc934431609447ab2d191d4eac712164 100644
+--- a/lib/createMMKV/createMockMMKV.d.ts
++++ b/lib/createMMKV/createMockMMKV.d.ts
+@@ -1,5 +1,7 @@
+ import type { MMKV } from '../specs/MMKV.nitro';
+ import type { Configuration } from '../specs/MMKVFactory.nitro';
++export declare function existsMockMMKV(id: string): boolean;
++export declare function deleteMockMMKV(id: string): boolean;
+ /**
+  * Mock MMKV instance when used in a Jest/Test environment.
+  */
+diff --git a/lib/createMMKV/createMockMMKV.js b/lib/createMMKV/createMockMMKV.js
+index 9d1a92314a2af91056cc263a6a535c5dce4a9baf..d54375cda670131988d1be60d4c8494bae43936c 100644
+--- a/lib/createMMKV/createMockMMKV.js
++++ b/lib/createMMKV/createMockMMKV.js
+@@ -1,8 +1,17 @@
++const mockFiles = new Map();
++export function existsMockMMKV(id) {
++    return mockFiles.has(id);
++}
++export function deleteMockMMKV(id) {
++    mockFiles.delete(id);
++    return true;
++}
+ /**
+  * Mock MMKV instance when used in a Jest/Test environment.
+  */
+ export function createMockMMKV(config = { id: 'mmkv.default' }) {
+-    const storage = new Map();
++    const storage = mockFiles.get(config.id) ?? new Map();
++    mockFiles.set(config.id, storage);
+     const listeners = new Set();
+     const notifyListeners = (key) => {
+         listeners.forEach((listener) => {
+diff --git a/lib/deleteMMKV/deleteMMKV.js b/lib/deleteMMKV/deleteMMKV.js
+index 4a07d9cbbea46a4febca980399bef0a19ee7dbcb..fa6e8f7ab5fef7e85afff2828d529713e1d09176 100644
+--- a/lib/deleteMMKV/deleteMMKV.js
++++ b/lib/deleteMMKV/deleteMMKV.js
+@@ -1,8 +1,9 @@
+ import { getMMKVFactory } from '../getMMKVFactory';
+ import { isTest } from '../isTest';
++import { deleteMockMMKV } from '../createMMKV/createMockMMKV';
+ export function deleteMMKV(id) {
+     if (isTest()) {
+-        return true;
++        return deleteMockMMKV(id);
+     }
+     const factory = getMMKVFactory();
+     return factory.deleteMMKV(id);
+diff --git a/lib/existsMMKV/existsMMKV.js b/lib/existsMMKV/existsMMKV.js
+index 16829516fd9ae8a69862005809ab967e40589105..0222f9c38ac78182998319a641dfe6a74d5fa14c 100644
+--- a/lib/existsMMKV/existsMMKV.js
++++ b/lib/existsMMKV/existsMMKV.js
+@@ -1,8 +1,9 @@
+ import { getMMKVFactory } from '../getMMKVFactory';
+ import { isTest } from '../isTest';
++import { existsMockMMKV } from '../createMMKV/createMockMMKV';
+ export function existsMMKV(id) {
+     if (isTest()) {
+-        return true;
++        return existsMockMMKV(id);
+     }
+     const factory = getMMKVFactory();
+     return factory.existsMMKV(id);
+diff --git a/lib/index.d.ts b/lib/index.d.ts
+index 5ac9bb55f95936d1244f822cc451bd0328e91463..d73f8f37fc86fde9cffc58631f505477690eba8b 100644
+--- a/lib/index.d.ts
++++ b/lib/index.d.ts
+@@ -1,6 +1,6 @@
+ export type { MMKV } from './specs/MMKV.nitro';
+ export type { Configuration, Mode, RecoveryStrategy, } from './specs/MMKVFactory.nitro';
+-export { createMMKV } from './createMMKV/createMMKV';
++export { createMMKV, removeMMKVAppStateListeners } from './createMMKV/createMMKV';
+ export { existsMMKV } from './existsMMKV/existsMMKV';
+ export { deleteMMKV } from './deleteMMKV/deleteMMKV';
+ export { useMMKV } from './hooks/useMMKV';
+diff --git a/lib/index.js b/lib/index.js
+index 315c604abaf139eb484de7cd8642d74f2765a1d8..85ddfc581249f55d7b1b9e7d1ab3c8149d6a5b5a 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1,5 +1,5 @@
+ // The create function
+-export { createMMKV } from './createMMKV/createMMKV';
++export { createMMKV, removeMMKVAppStateListeners } from './createMMKV/createMMKV';
+ // Exists + Delete
+ export { existsMMKV } from './existsMMKV/existsMMKV';
+ export { deleteMMKV } from './deleteMMKV/deleteMMKV';
+diff --git a/src/createMMKV/createMMKV.ts b/src/createMMKV/createMMKV.ts
+index 2d5b8c348633f8524a71582b48f4f220aaf063c8..4f9a3202f3add71e6210e61dd65cb364430b2041 100644
+--- a/src/createMMKV/createMMKV.ts
++++ b/src/createMMKV/createMMKV.ts
+@@ -1,12 +1,53 @@
+ import type { MMKV } from '../specs/MMKV.nitro'
+ import type { Configuration } from '../specs/MMKVFactory.nitro'
+-import { Platform } from 'react-native'
+-import { addMemoryWarningListener } from '../addMemoryWarningListener/addMemoryWarningListener'
+-import { addContentChangedListener } from '../addContentChangedListener/addContentChangedListener'
++import { AppState, Platform } from 'react-native'
+ import { isTest } from '../isTest'
+ import { createMockMMKV } from './createMockMMKV'
+ import { getMMKVFactory, getPlatformContext } from '../getMMKVFactory'
+ 
++const subscriptions = new WeakMap<MMKV, () => void>()
++let finalization: FinalizationRegistry<() => void> | undefined
++
++/** Detach AppState callbacks before disposing the hybrid and deleting its storage. */
++export function removeMMKVAppStateListeners(mmkv: MMKV): void {
++  subscriptions.get(mmkv)?.()
++  subscriptions.delete(mmkv)
++}
++
++function subscribeToAppState(mmkv: MMKV): void {
++  if (subscriptions.has(mmkv)) return
++
++  const canUseWeakRef =
++    global.WeakRef != null && global.FinalizationRegistry != null
++  const weak = canUseWeakRef ? new WeakRef(mmkv) : undefined
++  let strong = canUseWeakRef ? undefined : mmkv
++  let cancelled = false
++  const current = () => (cancelled ? undefined : weak?.deref() ?? strong)
++  const memory = AppState.addEventListener('memoryWarning', () =>
++    current()?.trim()
++  )
++  const content = AppState.addEventListener('change', (state) => {
++    if (state === 'active') current()?.checkContentChanged()
++  })
++
++  const cancel = () => {
++    if (cancelled) return
++    cancelled = true
++    strong = undefined
++    if (canUseWeakRef) finalization?.unregister(content)
++    try {
++      memory.remove()
++    } finally {
++      content.remove()
++    }
++  }
++  if (canUseWeakRef) {
++    finalization ??= new FinalizationRegistry((cleanup) => cleanup())
++    finalization.register(mmkv, cancel, content)
++  }
++  subscriptions.set(mmkv, cancel)
++}
++
+ export function createMMKV(configuration?: Configuration): MMKV {
+   if (isTest()) {
+     // In a test environment, we mock the MMKV instance.
+@@ -32,9 +73,6 @@ export function createMMKV(configuration?: Configuration): MMKV {
+ 
+   // Creates the C++ MMKV HybridObject
+   const mmkv = factory.createMMKV(config)
+-  // Add a hook that trims the storage when we get a memory warning
+-  addMemoryWarningListener(mmkv)
+-  // Check for updates from app extensions/App Clips/background services when the app becomes active
+-  addContentChangedListener(mmkv)
++  subscribeToAppState(mmkv)
+   return mmkv
+ }
+diff --git a/src/createMMKV/createMMKV.web.ts b/src/createMMKV/createMMKV.web.ts
+index 0b804676113ef76f61e79b6ce429051604d34a11..4199e2fb0b65b7e1be63c80063a7ffea2cb78f61 100644
+--- a/src/createMMKV/createMMKV.web.ts
++++ b/src/createMMKV/createMMKV.web.ts
+@@ -7,6 +7,10 @@ import {
+   LOCAL_STORAGE_KEY_WILDCARD,
+ } from '../web/getLocalStorage'
+ 
++export function removeMMKVAppStateListeners(_mmkv: MMKV): void {
++  // AppState listeners are native only.
++}
++
+ export function createMMKV(
+   config: Configuration = { id: 'mmkv.default' }
+ ): MMKV {
+diff --git a/src/createMMKV/createMockMMKV.ts b/src/createMMKV/createMockMMKV.ts
+index a0ee8f256bdb2b91a22bc121414ca050e3a36ff1..e13ce0310aff7623a6bc9b284726ac4c5cc33395 100644
+--- a/src/createMMKV/createMockMMKV.ts
++++ b/src/createMMKV/createMockMMKV.ts
+@@ -1,13 +1,28 @@
+ import type { MMKV } from '../specs/MMKV.nitro'
+ import type { Configuration } from '../specs/MMKVFactory.nitro'
+ 
++const mockFiles = new Map<
++  string,
++  Map<string, string | boolean | number | ArrayBuffer>
++>()
++
++export function existsMockMMKV(id: string): boolean {
++  return mockFiles.has(id)
++}
++
++export function deleteMockMMKV(id: string): boolean {
++  mockFiles.delete(id)
++  return true
++}
++
+ /**
+  * Mock MMKV instance when used in a Jest/Test environment.
+  */
+ export function createMockMMKV(
+   config: Configuration = { id: 'mmkv.default' }
+ ): MMKV {
+-  const storage = new Map<string, string | boolean | number | ArrayBuffer>()
++  const storage = mockFiles.get(config.id) ?? new Map<string, string | boolean | number | ArrayBuffer>()
++  mockFiles.set(config.id, storage)
+   const listeners = new Set<(key: string) => void>()
+ 
+   const notifyListeners = (key: string) => {
+diff --git a/src/deleteMMKV/deleteMMKV.ts b/src/deleteMMKV/deleteMMKV.ts
+index c923b0986e7868fa122278fb38cbbe610916879e..3dad24cf360fed862c15dad29c4c6147b21e170d 100644
+--- a/src/deleteMMKV/deleteMMKV.ts
++++ b/src/deleteMMKV/deleteMMKV.ts
+@@ -1,9 +1,10 @@
+ import { getMMKVFactory } from '../getMMKVFactory'
+ import { isTest } from '../isTest'
++import { deleteMockMMKV } from '../createMMKV/createMockMMKV'
+ 
+ export function deleteMMKV(id: string): boolean {
+   if (isTest()) {
+-    return true
++    return deleteMockMMKV(id)
+   }
+ 
+   const factory = getMMKVFactory()
+diff --git a/src/existsMMKV/existsMMKV.ts b/src/existsMMKV/existsMMKV.ts
+index 7ef6d0b80d5d1e0ab6466b744abdc1b2542754fa..a92c8c87dc81efa3af260e272c0b72df84f7e73a 100644
+--- a/src/existsMMKV/existsMMKV.ts
++++ b/src/existsMMKV/existsMMKV.ts
+@@ -1,9 +1,10 @@
+ import { getMMKVFactory } from '../getMMKVFactory'
+ import { isTest } from '../isTest'
++import { existsMockMMKV } from '../createMMKV/createMockMMKV'
+ 
+ export function existsMMKV(id: string): boolean {
+   if (isTest()) {
+-    return true
++    return existsMockMMKV(id)
+   }
+ 
+   const factory = getMMKVFactory()
+diff --git a/src/index.ts b/src/index.ts
+index c1474d7c7825824b4ab9e7a4ef48037db972e0c7..68f75416322002a7a893dcc278aceb1ce8982cc1 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -7,7 +7,7 @@ export type {
+ } from './specs/MMKVFactory.nitro'
+ 
+ // The create function
+-export { createMMKV } from './createMMKV/createMMKV'
++export { createMMKV, removeMMKVAppStateListeners } from './createMMKV/createMMKV'
+ 
+ // Exists + Delete
+ export { existsMMKV } from './existsMMKV/existsMMKV'

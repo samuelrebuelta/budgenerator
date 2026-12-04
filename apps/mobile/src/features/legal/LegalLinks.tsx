@@ -1,6 +1,11 @@
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '@bg/ui-tokens';
-import { openLegalDocument, type LegalDocumentId } from '../../platform/webLinks';
+import {
+  canOpenLegalDocuments,
+  DEMO_LEGAL_NOTICE,
+  openLegalDocument,
+  type LegalDocumentId,
+} from '../../platform/webLinks';
 import { Text } from '../../ui';
 
 const LINKS: { id: LegalDocumentId; label: string }[] = [
@@ -12,6 +17,12 @@ const LINKS: { id: LegalDocumentId; label: string }[] = [
 
 /** Same links as the web's `LegalLinks`, opened on the web in the system browser. */
 export function LegalLinks() {
+  if (!canOpenLegalDocuments())
+    return (
+      <Text variant="caption" tone="muted">
+        {DEMO_LEGAL_NOTICE}
+      </Text>
+    );
   return (
     <View style={styles.row} accessibilityLabel="Textos legales">
       {LINKS.map((link) => (

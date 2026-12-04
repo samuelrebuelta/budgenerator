@@ -1,0 +1,8 @@
+~V|X|FIEBDC-3/2020|Prueba|Obra legacy|ANSI||2|
+~C|R##||Obra legacy|||0|
+~C|CAP#||Capitulo|||0|
+~C|Q|ud|Partida vecina|0||0|
+~C|P|ud|Partida medida|10||0|
+~D|R##|CAP#\1\1\|
+~D|CAP#|Q\1\1\P\1.3\1\|
+~M|CAP#\P|2\|3.125||Medicion legacy|

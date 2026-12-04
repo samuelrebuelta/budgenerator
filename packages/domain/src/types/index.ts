@@ -90,6 +90,11 @@ export interface CatalogPart {
   concepts: CatalogConcept[];
 }
 
+export interface FirestoreTimestampValue {
+  readonly seconds: number;
+  readonly nanoseconds: number;
+}
+
 export interface CompanyProfile {
   name: string;
   cif: string;
@@ -98,6 +103,12 @@ export interface CompanyProfile {
   email: string;
   privacyPolicyUrl?: string;
   logo?: string;
+  trades?: string[];
+  setup?: {
+    status: 'completed' | 'skipped';
+    version?: number;
+    completedAt?: FirestoreTimestampValue;
+  };
 }
 
 export type PublicTask = Pick<

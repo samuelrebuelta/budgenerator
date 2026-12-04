@@ -1,0 +1,2023 @@
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/chapter.tsx b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/chapter.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/chapter.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/chapter.tsx
+@@ -1,69 +1,26 @@
+-import { useMemo, useState } from 'react';
+-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+-import { catalogView } from '@bg/domain/catalog/record';
+-import { compareSpanish } from '@bg/domain/catalog/search';
+-import { t } from '@bg/domain/i18n';
+-import { colors, spacing } from '@bg/ui-tokens';
++import { useLocalSearchParams, useRouter } from 'expo-router';
++import { ChapterSheet } from '../../../../../src/features/budgets/ChapterSheet';
++import { ProtectedBudgetSheetUnavailable } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
+ import {
+   DRAFT_ID,
+   runEdit,
+   useActiveBudget,
+   useBudgetConfirmation,
+ } from '../../../../../src/features/budgets/editing';
++import { PROTECTED_BUDGET_ROUTE_ID } from '../../../../../src/features/budgets/sheetPorts';
+ import { useBudgetStore, useCatalogStore } from '../../../../../src/state/stores';
+-import {
+-  Button,
+-  Card,
+-  ListGroup,
+-  ListRow,
+-  systemColors,
+-  Text,
+-  TextField,
+-} from '../../../../../src/ui';
+ 
+-type Mode = 'catalog' | 'custom';
+-
+-function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
+-  const options: { value: Mode; label: string }[] = [
+-    { value: 'catalog', label: t('addWorkItem.fromCatalog') },
+-    { value: 'custom', label: t('addWorkItem.custom') },
+-  ];
+-  return (
+-    <View style={styles.switch} accessibilityRole="tablist">
+-      {options.map((option) => {
+-        const selected = option.value === mode;
+-        return (
+-          <Pressable
+-            key={option.value}
+-            accessibilityRole="tab"
+-            accessibilityState={{ selected }}
+-            onPress={() => onChange(option.value)}
+-            android_ripple={{ color: systemColors.ripple }}
+-            style={[styles.switchItem, selected && styles.switchSelected]}
+-          >
+-            <Text variant="label" weight={selected ? 'semibold' : 'regular'}>
+-              {option.label}
+-            </Text>
+-          </Pressable>
+-        );
+-      })}
+-    </View>
+-  );
+-}
+-
+-/**
+- * Chapter sheet. Without `chapterId` it adds a chapter (web `AddWorkItemButton`: a catalog chapter
+- * not yet in the budget, or a custom name) with its first empty item; with `chapterId` it renames
+- * or deletes that chapter (web chapter header).
+- */
+-export default function ChapterSheet() {
+-  const router = useRouter();
++export default function ChapterRoute() {
+   const { budgetId = DRAFT_ID, chapterId } = useLocalSearchParams<{
+     budgetId: string;
+     chapterId?: string;
+   }>();
++  if (budgetId === PROTECTED_BUDGET_ROUTE_ID) return <ProtectedBudgetSheetUnavailable />;
++  return <OrdinaryChapterSheet budgetId={budgetId} chapterId={chapterId} />;
++}
++
++function OrdinaryChapterSheet({ budgetId, chapterId }: { budgetId: string; chapterId?: string }) {
++  const router = useRouter();
+   const isDraft = budgetId === DRAFT_ID;
+   const budget = useActiveBudget(budgetId);
+   const captureConfirmation = useBudgetConfirmation(budgetId);
+@@ -71,183 +28,16 @@
+   const addWorkItem = useBudgetStore((state) => state.addWorkItem);
+   const renameWorkItem = useBudgetStore((state) => state.renameWorkItem);
+   const removeWorkItem = useBudgetStore((state) => state.removeWorkItem);
+-  const [mode, setMode] = useState<Mode>('catalog');
+-  const [name, setName] = useState('');
+-  const [rename, setRename] = useState<string | null>(null);
+-  const chapter = chapterId ? budget?.workItems.find((item) => item.id === chapterId) : undefined;
+-  const parts = useMemo(
+-    () => (catalogRecord ? catalogView(catalogRecord).parts : []),
+-    [catalogRecord],
+-  );
+-  const available = useMemo(
+-    () =>
+-      parts
+-        .filter(
+-          (part) =>
+-            !budget?.workItems.some(
+-              (item) =>
+-                item.catalogPartId === part.id || (!item.catalogPartId && item.name === part.name),
+-            ),
+-        )
+-        .sort((a, b) => compareSpanish(a.name, b.name)),
+-    [parts, budget],
+-  );
+-
+-  if (!budget)
+-    return (
+-      <View style={styles.missing}>
+-        <Text tone="muted">Este presupuesto no está abierto para edición.</Text>
+-        <Button label={t('common.close')} variant="secondary" onPress={() => router.back()} />
+-      </View>
+-    );
+-
+-  const add = (chapterName: string, partId?: string) => {
+-    const trimmed = chapterName.trim();
+-    if (!trimmed || !captureConfirmation(budgetId, true).isCurrent()) return;
+-    if (runEdit(isDraft, () => addWorkItem(trimmed, partId))) router.back();
+-  };
+-
+-  if (chapterId) {
+-    if (!chapter)
+-      return (
+-        <View style={styles.missing}>
+-          <Text tone="muted">Este capítulo ya no existe.</Text>
+-          <Button label={t('common.close')} variant="secondary" onPress={() => router.back()} />
+-        </View>
+-      );
+-    const remove = () => {
+-      const confirmation = captureConfirmation(budgetId, true);
+-      Alert.alert(t('editor.deleteWorkItemTitle'), t('editor.deleteWorkItemMessage'), [
+-        { text: t('common.cancel'), style: 'cancel' },
+-        {
+-          text: t('common.delete'),
+-          style: 'destructive',
+-          onPress: () => {
+-            if (!confirmation.isCurrent()) return;
+-            if (runEdit(isDraft, () => (removeWorkItem(chapter.id), true))) router.back();
+-          },
+-        },
+-      ]);
+-    };
+-    return (
+-      <>
+-        <Stack.Screen options={{ title: 'Editar capítulo' }} />
+-        <KeyboardAwareScrollView
+-          style={styles.screen}
+-          contentContainerStyle={styles.content}
+-          keyboardShouldPersistTaps="handled"
+-        >
+-          <Card style={styles.card}>
+-            <TextField
+-              label="Nombre del capítulo"
+-              value={rename ?? chapter.name}
+-              autoCapitalize="sentences"
+-              onChangeText={(value) => {
+-                setRename(value);
+-                // An empty name is not a valid chapter: it is kept local until there is text.
+-                if (value.trim() && captureConfirmation(budgetId, true).isCurrent())
+-                  runEdit(isDraft, () => renameWorkItem(chapter.id, value));
+-              }}
+-              onBlur={() => setRename(null)}
+-              testID="chapter-name"
+-            />
+-            <Text variant="caption" tone="muted">
+-              {chapter.tasks.length === 1 ? '1 partida' : `${chapter.tasks.length} partidas`}
+-            </Text>
+-          </Card>
+-          <Button label="Hecho" onPress={() => router.back()} />
+-          <Button
+-            label="Eliminar capítulo"
+-            icon="trash-2"
+-            variant="danger"
+-            onPress={remove}
+-            testID="chapter-delete"
+-          />
+-        </KeyboardAwareScrollView>
+-      </>
+-    );
+-  }
+-
+   return (
+-    <>
+-      <Stack.Screen options={{ title: t('addWorkItem.button') }} />
+-      <KeyboardAwareScrollView
+-        style={styles.screen}
+-        contentContainerStyle={styles.content}
+-        keyboardShouldPersistTaps="handled"
+-      >
+-        <ModeSwitch mode={mode} onChange={setMode} />
+-        {mode === 'catalog' ? (
+-          available.length ? (
+-            <ListGroup>
+-              {available.map((part) => (
+-                <ListRow
+-                  key={part.id}
+-                  icon="book-open"
+-                  title={part.name}
+-                  subtitle={`${part.concepts.length} partidas`}
+-                  onPress={() => add(part.name, part.id)}
+-                  testID={`catalog-part-${part.id}`}
+-                />
+-              ))}
+-            </ListGroup>
+-          ) : (
+-            <Text variant="label" tone="muted">
+-              {parts.length
+-                ? 'Todos los capítulos del catálogo ya están añadidos.'
+-                : 'Tu catálogo aún no tiene capítulos. Añade uno personalizado.'}
+-            </Text>
+-          )
+-        ) : (
+-          <Card style={styles.card}>
+-            <TextField
+-              label="Nombre del capítulo"
+-              value={name}
+-              placeholder={t('addWorkItem.customPlaceholder')}
+-              autoCapitalize="sentences"
+-              autoFocus
+-              returnKeyType="done"
+-              onChangeText={setName}
+-              onSubmitEditing={() => add(name)}
+-              testID="chapter-custom-name"
+-            />
+-            <Button
+-              label={t('common.add')}
+-              disabled={!name.trim()}
+-              onPress={() => add(name)}
+-              testID="chapter-add"
+-            />
+-          </Card>
+-        )}
+-      </KeyboardAwareScrollView>
+-    </>
++    <ChapterSheet
++      chapterId={chapterId}
++      budget={budget}
++      catalogRecord={catalogRecord}
++      captureConfirmation={() => captureConfirmation(budgetId, true)}
++      close={() => router.back()}
++      addWorkItem={(name, partId) => Boolean(runEdit(isDraft, () => addWorkItem(name, partId)))}
++      renameWorkItem={(id, name) => runEdit(isDraft, () => renameWorkItem(id, name))}
++      removeWorkItem={(id) => Boolean(runEdit(isDraft, () => (removeWorkItem(id), true)))}
++    />
+   );
+ }
+-
+-const styles = StyleSheet.create({
+-  screen: { flex: 1, backgroundColor: colors.canvas },
+-  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
+-  card: { gap: spacing[3] },
+-  switch: {
+-    flexDirection: 'row',
+-    padding: spacing[1],
+-    borderRadius: 999,
+-    backgroundColor: colors['surface-muted'],
+-  },
+-  switchItem: {
+-    flex: 1,
+-    minHeight: 36,
+-    alignItems: 'center',
+-    justifyContent: 'center',
+-    borderRadius: 999,
+-    overflow: 'hidden',
+-  },
+-  switchSelected: { backgroundColor: colors.surface },
+-  missing: {
+-    flex: 1,
+-    alignItems: 'center',
+-    justifyContent: 'center',
+-    gap: spacing[3],
+-    padding: spacing[6],
+-  },
+-});
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/item.tsx b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/item.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/item.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/item.tsx
+@@ -1,12 +1,6 @@
+-import { useMemo, useState } from 'react';
+-import { Alert, StyleSheet, View } from 'react-native';
+-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+-import { KeyboardAwareScrollView, KeyboardToolbar } from 'react-native-keyboard-controller';
+-import { decimal, formatEuros, unitLabel, unitPrice } from '@bg/domain';
+-import { catalogView } from '@bg/domain/catalog/record';
+-import { searchTariffs } from '@bg/domain/catalog/search';
+-import { t } from '@bg/domain/i18n';
+-import { colors, spacing } from '@bg/ui-tokens';
++import { useLocalSearchParams, useRouter } from 'expo-router';
++import { ItemSheet } from '../../../../../src/features/budgets/ItemSheet';
++import { ProtectedBudgetSheetUnavailable } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
+ import {
+   DRAFT_ID,
+   isReadOnly,
+@@ -15,40 +9,29 @@
+   useBudgetConfirmation,
+   useEditorRecord,
+ } from '../../../../../src/features/budgets/editing';
+-import { itemAmount, multiplierOf } from '../../../../../src/features/budgets/model';
+-import { UnitPicker } from '../../../../../src/features/budgets/UnitPicker';
+-import { HeaderIconButton } from '../../../../../src/navigation/HeaderIconButton';
++import { PROTECTED_BUDGET_ROUTE_ID } from '../../../../../src/features/budgets/sheetPorts';
+ import { useBudgetStore, useCatalogStore } from '../../../../../src/state/stores';
+-import { Button, Card, ListGroup, ListRow, Text, TextField } from '../../../../../src/ui';
+ 
+-/** Text of a number field: what the user typed, or the stored value when it changed elsewhere. */
+-function useNumberText(value: number) {
+-  const [text, setText] = useState(value ? String(value).replace('.', ',') : '');
+-  const [synced, setSynced] = useState(value);
+-  if (synced !== value) {
+-    setSynced(value);
+-    if (decimal(text) !== value) setText(value ? String(value).replace('.', ',') : '');
+-  }
+-  return [text, setText] as const;
+-}
+-
+-/**
+- * Item sheet (one row of the web's `EditableRow`): description, quantity and price with the decimal
+- * keyboard and the «anterior / siguiente / hecho» toolbar, unit, the amount from `@bg/domain` and
+- * the chapter's catalog prices (web `CatalogSelector`). Measured quantities and composed prices are
+- * read-only, as on the web; their lines are edited on the web for now.
+- */
+-export default function ItemSheet() {
+-  const router = useRouter();
++export default function ItemRoute() {
+   const {
+     budgetId = DRAFT_ID,
+     chapterId = '',
+     itemId = '',
+-  } = useLocalSearchParams<{
+-    budgetId: string;
+-    chapterId: string;
+-    itemId: string;
+-  }>();
++  } = useLocalSearchParams<{ budgetId: string; chapterId: string; itemId: string }>();
++  if (budgetId === PROTECTED_BUDGET_ROUTE_ID) return <ProtectedBudgetSheetUnavailable />;
++  return <OrdinaryItemSheet budgetId={budgetId} chapterId={chapterId} itemId={itemId} />;
++}
++
++function OrdinaryItemSheet({
++  budgetId,
++  chapterId,
++  itemId,
++}: {
++  budgetId: string;
++  chapterId: string;
++  itemId: string;
++}) {
++  const router = useRouter();
+   const isDraft = budgetId === DRAFT_ID;
+   const record = useEditorRecord(budgetId);
+   const budget = useActiveBudget(budgetId);
+@@ -57,211 +40,25 @@
+   const updateTask = useBudgetStore((state) => state.updateTask);
+   const removeTask = useBudgetStore((state) => state.removeTask);
+   const applyCatalogConcept = useBudgetStore((state) => state.applyCatalogConcept);
+-  const chapter = budget?.workItems.find((item) => item.id === chapterId);
+-  const task = chapter?.tasks.find((item) => item.id === itemId);
+-  const [quantity, setQuantity] = useNumberText(task?.quantity ?? 0);
+-  const [price, setPrice] = useNumberText(task?.price ?? 0);
+-  const [query, setQuery] = useState('');
+-  const readOnly = isReadOnly(record);
+-  const catalog = useMemo(
+-    () => (catalogRecord ? catalogView(catalogRecord) : null),
+-    [catalogRecord],
+-  );
+-  const partId =
+-    chapter?.catalogPartId ?? catalog?.parts.find((part) => part.name === chapter?.name)?.id;
+-  const tariffs = useMemo(
+-    () => (catalog && partId ? catalog.tariffs.filter((tariff) => tariff.partId === partId) : []),
+-    [catalog, partId],
+-  );
+-  const results = useMemo(() => searchTariffs(tariffs, query).slice(0, 30), [tariffs, query]);
+-
+-  if (!budget || !chapter || !task)
+-    return (
+-      <View style={styles.missing}>
+-        <Text tone="muted">Esta partida ya no existe.</Text>
+-        <Button label={t('common.close')} variant="secondary" onPress={() => router.back()} />
+-      </View>
+-    );
+-
+-  const update = (patch: Parameters<typeof updateTask>[2]) =>
+-    runEdit(isDraft, () => updateTask(chapter.id, task.id, patch));
+-  const multiplier = multiplierOf(budget);
+-
+-  const remove = () => {
+-    const confirmation = captureConfirmation(budgetId, true);
+-    Alert.alert('¿Eliminar partida?', 'Se quitará esta partida del presupuesto.', [
+-      { text: t('common.cancel'), style: 'cancel' },
+-      {
+-        text: t('common.delete'),
+-        style: 'destructive',
+-        onPress: () => {
+-          if (!confirmation.isCurrent()) return;
+-          if (runEdit(isDraft, () => (removeTask(chapter.id, task.id), true))) router.back();
+-        },
+-      },
+-    ]);
+-  };
+-
+   return (
+-    <>
+-      <Stack.Screen
+-        options={{
+-          title: readOnly ? 'Partida' : 'Editar partida',
+-          headerRight: () => (
+-            <HeaderIconButton
+-              icon="check"
+-              label="Hecho"
+-              onPress={() => router.back()}
+-              testID="item-done"
+-            />
+-          ),
+-        }}
+-      />
+-      <KeyboardAwareScrollView
+-        style={styles.screen}
+-        contentContainerStyle={styles.content}
+-        keyboardShouldPersistTaps="handled"
+-        bottomOffset={64}
+-        testID="item-sheet"
+-      >
+-        <Card style={styles.card}>
+-          <TextField
+-            label={t('common.description')}
+-            value={task.description}
+-            placeholder={t('common.description')}
+-            multiline
+-            autoCapitalize="sentences"
+-            autoCorrect
+-            editable={!readOnly}
+-            onChangeText={(description) => update({ description })}
+-            testID="item-description"
+-          />
+-          <View style={styles.row}>
+-            <View style={styles.half}>
+-              <TextField
+-                label="Cantidad"
+-                value={quantity}
+-                placeholder="0"
+-                keyboardType="decimal-pad"
+-                editable={!readOnly && !task.measured}
+-                hint={task.measured ? 'Calculada con las líneas de medición' : undefined}
+-                onChangeText={(text) => {
+-                  setQuantity(text);
+-                  update({ quantity: decimal(text) });
+-                }}
+-                testID="item-quantity"
+-              />
+-            </View>
+-            <View style={styles.half}>
+-              <TextField
+-                label={multiplier > 1 ? 'Precio base (€)' : 'Precio (€)'}
+-                value={price}
+-                placeholder="0"
+-                keyboardType="decimal-pad"
+-                editable={!readOnly && !task.composed}
+-                hint={task.composed ? 'Calculado con la descomposición del precio' : undefined}
+-                onChangeText={(text) => {
+-                  setPrice(text);
+-                  update({ price: decimal(text) });
+-                }}
+-                testID="item-price"
+-              />
+-            </View>
+-          </View>
+-          <UnitPicker value={task.unit} disabled={readOnly} onChange={(unit) => update({ unit })} />
+-          <View
+-            style={styles.amountRow}
+-            accessible
+-            accessibilityLabel={`${t('editor.amount')} ${formatEuros(itemAmount(budget, task))}`}
+-          >
+-            <Text variant="label" tone="muted">
+-              {t('editor.amount')}
+-              {multiplier > 1
+-                ? ` · ${formatEuros(unitPrice(task, multiplier))}/${unitLabel(task.unit)} con recargo`
+-                : ''}
+-            </Text>
+-            <Text variant="title" tone="strong" style={styles.tabular} testID="item-amount">
+-              {formatEuros(itemAmount(budget, task))}
+-            </Text>
+-          </View>
+-        </Card>
+-
+-        {!readOnly && tariffs.length ? (
+-          <View style={styles.block}>
+-            <Text variant="label" weight="semibold" tone="muted">
+-              Aplicar tarifa del catálogo · {chapter.name}
+-            </Text>
+-            <TextField
+-              label="Buscar partidas del capítulo"
+-              hideLabel
+-              value={query}
+-              placeholder="Buscar partida"
+-              onChangeText={setQuery}
+-              returnKeyType="search"
+-            />
+-            {results.length ? (
+-              <ListGroup>
+-                {results.map((tariff) => (
+-                  <ListRow
+-                    key={tariff.id}
+-                    title={tariff.description}
+-                    subtitle={`${formatEuros(tariff.basePrice)}/${unitLabel(tariff.unit)}`}
+-                    onPress={() => {
+-                      const content = useCatalogStore.getState().record?.document;
+-                      if (content)
+-                        runEdit(isDraft, () =>
+-                          applyCatalogConcept(task.id, content, tariff.id, tariff.partId),
+-                        );
+-                    }}
+-                  />
+-                ))}
+-              </ListGroup>
+-            ) : (
+-              <Text variant="label" tone="muted">
+-                No hay coincidencias en este capítulo. Prueba otra descripción.
+-              </Text>
+-            )}
+-          </View>
+-        ) : null}
+-
+-        {!readOnly ? (
+-          <Button
+-            label="Eliminar partida"
+-            icon="trash-2"
+-            variant="danger"
+-            onPress={remove}
+-            testID="item-delete"
+-          />
+-        ) : null}
+-      </KeyboardAwareScrollView>
+-      <KeyboardToolbar>
+-        <KeyboardToolbar.Prev />
+-        <KeyboardToolbar.Next />
+-        <KeyboardToolbar.Done text="Hecho" />
+-      </KeyboardToolbar>
+-    </>
++    <ItemSheet
++      chapterId={chapterId}
++      itemId={itemId}
++      budget={budget}
++      readOnly={isReadOnly(record)}
++      catalogRecord={catalogRecord}
++      captureConfirmation={() => captureConfirmation(budgetId, true)}
++      close={() => router.back()}
++      updateTask={(chapter, item, patch) =>
++        runEdit(isDraft, () => updateTask(chapter, item, patch))
++      }
++      removeTask={(chapter, item) =>
++        Boolean(runEdit(isDraft, () => (removeTask(chapter, item), true)))
++      }
++      applyCatalogConcept={(item, conceptId, partId) => {
++        const content = useCatalogStore.getState().record?.document;
++        if (content) runEdit(isDraft, () => applyCatalogConcept(item, content, conceptId, partId));
++      }}
++    />
+   );
+ }
+-
+-const styles = StyleSheet.create({
+-  screen: { flex: 1, backgroundColor: colors.canvas },
+-  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
+-  card: { gap: spacing[3] },
+-  row: { flexDirection: 'row', gap: spacing[3] },
+-  half: { flex: 1 },
+-  amountRow: {
+-    flexDirection: 'row',
+-    alignItems: 'center',
+-    justifyContent: 'space-between',
+-    gap: spacing[2],
+-  },
+-  tabular: { fontVariant: ['tabular-nums'] },
+-  block: { gap: spacing[2] },
+-  missing: {
+-    flex: 1,
+-    alignItems: 'center',
+-    justifyContent: 'center',
+-    gap: spacing[3],
+-    padding: spacing[6],
+-  },
+-});
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/structure.tsx b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/structure.tsx
+--- a/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/structure.tsx
++++ b/apps/mobile/app/(app)/(tabs)/budgets/[budgetId]/structure.tsx
+@@ -1,44 +1,32 @@
+-import { useMemo, useState } from 'react';
+-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+-import { KeyboardAwareScrollView, KeyboardToolbar } from 'react-native-keyboard-controller';
++import { useState } from 'react';
++import { useLocalSearchParams, useRouter } from 'expo-router';
+ import { sessionRevision } from '@bg/app-core/session';
+-import { decimal, formatEuros, formatQuantity, unitLabel } from '@bg/domain';
+ import { budgetView } from '@bg/domain/budget/record';
+-import { conceptKey, structureFromSelection } from '@bg/domain/budget-structure/model';
+ import { catalogView } from '@bg/domain/catalog/record';
+-import { compareSpanish, searchCatalogParts } from '@bg/domain/catalog/search';
+-import type { Budget, CatalogPart } from '@bg/domain/types';
+-import { colors, spacing } from '@bg/ui-tokens';
++import { ProtectedBudgetSheetUnavailable } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
++import {
++  StructureSheet,
++  type StructureSnapshot,
++} from '../../../../../src/features/budgets/StructureSheet';
+ import {
+   activeEditorRecord,
+   DRAFT_ID,
+   useBudgetConfirmation,
+ } from '../../../../../src/features/budgets/editing';
+-import { HeaderIconButton } from '../../../../../src/navigation/HeaderIconButton';
++import { PROTECTED_BUDGET_ROUTE_ID } from '../../../../../src/features/budgets/sheetPorts';
+ import { useBudgetStore, useCatalogStore } from '../../../../../src/state/stores';
+-import {
+-  Button,
+-  Card,
+-  Checkbox,
+-  ListGroup,
+-  Notice,
+-  Text,
+-  TextField,
+-  isAndroid,
+-  isIOS,
+-  touchTarget,
+-} from '../../../../../src/ui';
+ 
+-interface Snapshot {
+-  budget: Budget;
+-  parts: CatalogPart[];
+-  revision: number;
++export default function StructureRoute() {
++  const { budgetId = DRAFT_ID } = useLocalSearchParams<{ budgetId: string }>();
++  if (budgetId === PROTECTED_BUDGET_ROUTE_ID) return <ProtectedBudgetSheetUnavailable />;
++  return <OrdinaryStructureSheet budgetId={budgetId} />;
+ }
+ 
+-/** Budget view and catalog chapters when the flow opened; a change makes the selection stale. */
+-function useSnapshot(budgetId: string): Snapshot | null {
+-  const [snapshot] = useState<Snapshot | null>(() => {
++function OrdinaryStructureSheet({ budgetId }: { budgetId: string }) {
++  const router = useRouter();
++  const captureConfirmation = useBudgetConfirmation(budgetId);
++  // Budget view and catalog chapters when the flow opened; a change makes the selection stale.
++  const [snapshot] = useState<(StructureSnapshot & { revision: number }) | null>(() => {
+     const record = activeEditorRecord(useBudgetStore.getState(), budgetId);
+     const catalog = useCatalogStore.getState().record;
+     if (!record) return null;
+@@ -48,352 +36,26 @@
+       revision: sessionRevision(),
+     };
+   });
+-  return snapshot;
+-}
+-
+-/**
+- * Guided creation from the catalog (web `BudgetStructureButton`): chapters → items of each chapter
+- * with an optional quantity → review and order → the structure is appended with
+- * `structureFromSelection` and `appendStructure` of the shared domain and store.
+- */
+-export default function StructureSheet() {
+-  const router = useRouter();
+-  const { budgetId = DRAFT_ID } = useLocalSearchParams<{ budgetId: string }>();
+-  const captureConfirmation = useBudgetConfirmation(budgetId);
+-  const { width, fontScale } = useWindowDimensions();
+-  // Keep the title and both touch targets at large text sizes on narrow screens.
+-  const compactHeader = width / fontScale < 260;
+-  const snapshot = useSnapshot(budgetId);
+-  const [step, setStep] = useState(0);
+-  const [partIds, setPartIds] = useState<string[]>([]);
+-  const [selected, setSelected] = useState<string[]>([]);
+-  const [quantities, setQuantities] = useState<Record<string, string>>({});
+-  const [query, setQuery] = useState('');
+-  const [error, setError] = useState('');
+   const currentRecord = useBudgetStore((state) => activeEditorRecord(state, budgetId));
+   const currentCatalog = useCatalogStore((state) => state.record);
+-  const parts = useMemo(() => snapshot?.parts ?? [], [snapshot]);
+   const stale =
+     !snapshot ||
+     !currentRecord ||
+     budgetView(currentRecord) !== snapshot.budget ||
+     (currentCatalog ? catalogView(currentCatalog).parts : []) !== snapshot.parts ||
+     sessionRevision() !== snapshot.revision;
+-  const selectable = useMemo(() => parts.filter((part) => part.concepts.length > 0), [parts]);
+-  const reviewStep = partIds.length + 1;
+-  const review = step === reviewStep;
+-  const currentPart =
+-    step > 0 && !review ? parts.find((part) => part.id === partIds[step - 1]) : undefined;
+-  const visible = useMemo(
+-    () => (currentPart ? (searchCatalogParts([currentPart], query)[0]?.concepts ?? []) : []),
+-    [currentPart, query],
+-  );
+-  const picked = partIds.flatMap((partId) => {
+-    const part = parts.find((item) => item.id === partId);
+-    return (
+-      part?.concepts
+-        .filter((concept) => selected.includes(conceptKey(partId, concept.id)))
+-        .map((concept) => ({ partId, concept })) ?? []
+-    );
+-  });
+-  const ordered = partIds.filter((id) => picked.some((item) => item.partId === id));
+-  const stepTitle =
+-    step === 0 ? 'Capítulos' : review ? 'Revisión' : (currentPart?.name ?? 'Partidas');
+-  const heading =
+-    step === 0
+-      ? '¿Qué capítulos vas a incluir?'
+-      : review
+-        ? 'Revisa la estructura'
+-        : `Elige partidas de ${currentPart?.name ?? 'este capítulo'}`;
+-
+-  const togglePart = (partId: string) =>
+-    setPartIds((old) =>
+-      old.includes(partId) ? old.filter((id) => id !== partId) : [...old, partId],
+-    );
+-  const toggleConcept = (partId: string, conceptId: string) => {
+-    const key = conceptKey(partId, conceptId);
+-    if (selected.includes(key)) {
+-      setSelected((old) => old.filter((value) => value !== key));
+-      setQuantities((old) => {
+-        const next = { ...old };
+-        delete next[key];
+-        return next;
+-      });
+-    } else setSelected((old) => [...old, key]);
+-  };
+-  const move = (partId: string, delta: number) =>
+-    setPartIds((old) => {
+-      const next = [...old];
+-      const index = next.indexOf(partId);
+-      const target = ordered[ordered.indexOf(partId) + delta];
+-      const other = target ? next.indexOf(target) : -1;
+-      if (other >= 0) [next[index], next[other]] = [next[other]!, next[index]!];
+-      return next;
+-    });
+-  const go = (delta: number) => {
+-    setQuery('');
+-    setError('');
+-    setStep((old) => old + delta);
+-  };
+-  const confirm = () => {
+-    if (stale || !snapshot || !captureConfirmation(budgetId, true).isCurrent()) return;
+-    try {
+-      const keys = picked
+-        .filter((item) => ordered.includes(item.partId))
+-        .map((item) => conceptKey(item.partId, item.concept.id));
+-      const chapters = structureFromSelection(
+-        snapshot.parts,
+-        ordered,
+-        keys,
+-        Object.fromEntries(keys.map((key) => [key, decimal(quantities[key] ?? '')])),
+-      );
+-      useBudgetStore
+-        .getState()
+-        .appendStructure(chapters, snapshot.budget, useCatalogStore.getState().record?.document);
+-      router.back();
+-    } catch (e) {
+-      setError(e instanceof Error ? e.message : 'No se ha podido añadir la estructura.');
+-    }
+-  };
+-
+   return (
+-    <>
+-      <Stack.Screen
+-        options={{
+-          title: 'Estructura',
+-          headerBackButtonDisplayMode: 'minimal',
+-          headerBackVisible: step === 0 && !isIOS,
+-          // The iOS form sheet has its own one-screen native stack and no system back button.
+-          headerLeft:
+-            step > 0
+-              ? () => (
+-                  <HeaderIconButton
+-                    icon="chevron-left"
+-                    label="Volver al paso anterior"
+-                    onPress={() => go(-1)}
+-                  />
+-                )
+-              : isIOS
+-                ? () => (
+-                    <HeaderIconButton
+-                      icon="x"
+-                      label="Cerrar asistente"
+-                      onPress={() => router.back()}
+-                    />
+-                  )
+-                : undefined,
+-          headerRight: () => (
+-            <Button
+-              label={compactHeader ? '' : review ? 'Crear' : 'Continuar'}
+-              accessibilityLabel={review ? 'Crear estructura' : 'Continuar'}
+-              icon={compactHeader ? (review ? 'check' : 'chevron-right') : undefined}
+-              variant="link"
+-              style={styles.headerAction}
+-              disabled={stale || (review ? !picked.length : step === 0 && !partIds.length)}
+-              onPress={review ? confirm : () => go(1)}
+-              testID={review ? 'structure-confirm' : 'structure-next'}
+-            />
+-          ),
+-        }}
+-      />
+-      <KeyboardAwareScrollView
+-        // A new step starts at the top (its own scroll view).
+-        key={step}
+-        style={styles.screen}
+-        contentContainerStyle={styles.content}
+-        keyboardShouldPersistTaps="handled"
+-        bottomOffset={96}
+-        testID="structure-sheet"
+-      >
+-        <View style={styles.intro}>
+-          <Text variant="caption" weight="semibold" tone="muted" accessibilityRole="text">
+-            Paso {step + 1} de {partIds.length + 2} · {stepTitle}
+-          </Text>
+-          <Text variant="title" tone="strong">
+-            {heading}
+-          </Text>
+-          <Text variant="label" tone="muted" weight="regular">
+-            {step === 0
+-              ? 'Empieza por los capítulos de la reforma. Después revisarás sus partidas por separado.'
+-              : review
+-                ? 'Ordena los capítulos y comprueba las cantidades antes de pasar al editor.'
+-                : 'Elige las partidas que necesitas. Puedes indicar una cantidad ahora o completarla después.'}
+-          </Text>
+-        </View>
+-        {stale ? (
+-          <Notice tone="danger" plain>
+-            El presupuesto o el catálogo ha cambiado. Cierra el asistente y vuelve a abrirlo para
+-            revisar la selección.
+-          </Notice>
+-        ) : null}
+-        {error ? (
+-          <Notice tone="danger" plain>
+-            {error}
+-          </Notice>
+-        ) : null}
+-
+-        {step === 0 ? (
+-          selectable.length ? (
+-            <Card style={styles.list}>
+-              {selectable.map((part) => (
+-                <Checkbox
+-                  key={part.id}
+-                  checked={partIds.includes(part.id)}
+-                  onChange={() => togglePart(part.id)}
+-                  accessibilityLabel={part.name}
+-                >
+-                  <Text weight="medium">{part.name}</Text>
+-                  <Text variant="caption" tone="muted">
+-                    {part.concepts.length} {part.concepts.length === 1 ? 'partida' : 'partidas'}
+-                  </Text>
+-                </Checkbox>
+-              ))}
+-            </Card>
+-          ) : (
+-            <Text tone="muted">Tu catálogo no tiene partidas todavía.</Text>
+-          )
+-        ) : null}
+-
+-        {currentPart ? (
+-          <>
+-            <TextField
+-              label="Buscar partidas"
+-              hideLabel
+-              value={query}
+-              placeholder={`Buscar en ${currentPart.name}`}
+-              onChangeText={setQuery}
+-              returnKeyType="search"
+-            />
+-            <Card style={styles.list}>
+-              {visible.map((concept) => {
+-                const key = conceptKey(currentPart.id, concept.id);
+-                const isSelected = selected.includes(key);
+-                return (
+-                  <View key={key} style={styles.concept}>
+-                    <Checkbox
+-                      checked={isSelected}
+-                      onChange={() => toggleConcept(currentPart.id, concept.id)}
+-                      accessibilityLabel={concept.description}
+-                    >
+-                      <Text>{concept.description}</Text>
+-                      <Text variant="caption" tone="muted">
+-                        {formatEuros(concept.basePrice)}/{unitLabel(concept.unit)}
+-                      </Text>
+-                    </Checkbox>
+-                    {isSelected ? (
+-                      <View style={styles.quantity}>
+-                        <TextField
+-                          label={`Cantidad (${unitLabel(concept.unit)})`}
+-                          accessibilityLabel={`Cantidad para ${concept.description}`}
+-                          value={quantities[key] ?? ''}
+-                          placeholder="0"
+-                          keyboardType="decimal-pad"
+-                          returnKeyType={isAndroid ? 'done' : undefined}
+-                          submitBehavior={isAndroid ? 'blurAndSubmit' : undefined}
+-                          onChangeText={(value) =>
+-                            setQuantities((old) => ({ ...old, [key]: value }))
+-                          }
+-                        />
+-                      </View>
+-                    ) : null}
+-                  </View>
+-                );
+-              })}
+-              {!visible.length ? (
+-                <Text variant="label" tone="muted">
+-                  No hay coincidencias en este capítulo.
+-                </Text>
+-              ) : null}
+-            </Card>
+-          </>
+-        ) : null}
+-
+-        {review
+-          ? ordered.map((partId) => {
+-              const part = parts.find((item) => item.id === partId);
+-              if (!part) return null;
+-              const concepts = picked
+-                .filter((item) => item.partId === partId)
+-                .sort((a, b) => compareSpanish(a.concept.description, b.concept.description));
+-              return (
+-                <Card key={partId} style={styles.list}>
+-                  <View style={styles.reviewHeading}>
+-                    <Text weight="semibold" tone="strong" style={styles.flex}>
+-                      {part.name}
+-                    </Text>
+-                    <Button
+-                      label="Subir"
+-                      variant="ghost"
+-                      icon="arrow-up"
+-                      accessibilityLabel={`Subir ${part.name}`}
+-                      disabled={ordered.indexOf(partId) === 0}
+-                      onPress={() => move(partId, -1)}
+-                    />
+-                    <Button
+-                      label="Bajar"
+-                      variant="ghost"
+-                      icon="arrow-down"
+-                      accessibilityLabel={`Bajar ${part.name}`}
+-                      disabled={ordered.indexOf(partId) === ordered.length - 1}
+-                      onPress={() => move(partId, 1)}
+-                    />
+-                  </View>
+-                  <ListGroup>
+-                    {concepts.map(({ concept }) => {
+-                      const quantity = decimal(quantities[conceptKey(partId, concept.id)] ?? '');
+-                      return (
+-                        <View key={concept.id} style={styles.reviewItem}>
+-                          <View style={styles.flex}>
+-                            <Text>{concept.description}</Text>
+-                            <Text variant="caption" tone="muted">
+-                              {quantity > 0
+-                                ? `${formatQuantity(quantity)} ${unitLabel(concept.unit)}`
+-                                : 'Cantidad pendiente'}
+-                            </Text>
+-                          </View>
+-                          <Button
+-                            label="Quitar"
+-                            variant="ghost"
+-                            accessibilityLabel={`Quitar ${concept.description}`}
+-                            onPress={() => toggleConcept(partId, concept.id)}
+-                          />
+-                        </View>
+-                      );
+-                    })}
+-                  </ListGroup>
+-                </Card>
+-              );
+-            })
+-          : null}
+-
+-        <Text variant="label" tone="muted" accessibilityLiveRegion="polite">
+-          {picked.length} {picked.length === 1 ? 'partida seleccionada' : 'partidas seleccionadas'}
+-        </Text>
+-      </KeyboardAwareScrollView>
+-      {isIOS ? (
+-        <KeyboardToolbar>
+-          <KeyboardToolbar.Done text="Hecho" />
+-        </KeyboardToolbar>
+-      ) : null}
+-    </>
++    <StructureSheet
++      snapshot={snapshot}
++      stale={stale}
++      captureConfirmation={() => captureConfirmation(budgetId, true)}
++      close={() => router.back()}
++      appendStructure={(chapters, expected) => {
++        useBudgetStore
++          .getState()
++          .appendStructure(chapters, expected, useCatalogStore.getState().record?.document);
++        return true;
++      }}
++    />
+   );
+ }
+-
+-const styles = StyleSheet.create({
+-  headerAction: { minWidth: touchTarget },
+-  screen: { flex: 1, backgroundColor: colors.canvas },
+-  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
+-  intro: { gap: spacing[1] },
+-  list: { gap: spacing[3] },
+-  concept: { gap: spacing[2] },
+-  quantity: { marginLeft: spacing[8] },
+-  reviewHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
+-  reviewItem: {
+-    flexDirection: 'row',
+-    alignItems: 'center',
+-    gap: spacing[2],
+-    padding: spacing[3],
+-    backgroundColor: colors.surface,
+-  },
+-  flex: { flex: 1 },
+-});
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/chapter.tsx
+@@ -0,0 +1 @@
++export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/item.tsx
+@@ -0,0 +1 @@
++export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
+diff --git a/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/app/(app)/(tabs)/budgets/bc3-draft/structure.tsx
+@@ -0,0 +1 @@
++export { ProtectedBudgetSheetUnavailable as default } from '../../../../../src/features/budgets/ProtectedBudgetSheetUnavailable';
+diff --git a/apps/mobile/src/features/budgets/ChapterSheet.tsx b/apps/mobile/src/features/budgets/ChapterSheet.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/ChapterSheet.tsx
+@@ -0,0 +1,244 @@
++import { useMemo, useState } from 'react';
++import { Alert, Pressable, StyleSheet, View } from 'react-native';
++import { Stack } from 'expo-router';
++import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
++import { catalogView, type CatalogRecord } from '@bg/domain/catalog/record';
++import { compareSpanish } from '@bg/domain/catalog/search';
++import { t } from '@bg/domain/i18n';
++import type { Budget } from '@bg/domain/types';
++import { colors, spacing } from '@bg/ui-tokens';
++import { Button, Card, ListGroup, ListRow, systemColors, Text, TextField } from '../../ui';
++import type { BudgetSheetNavigation } from './sheetPorts';
++
++type Mode = 'catalog' | 'custom';
++
++function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
++  const options: { value: Mode; label: string }[] = [
++    { value: 'catalog', label: t('addWorkItem.fromCatalog') },
++    { value: 'custom', label: t('addWorkItem.custom') },
++  ];
++  return (
++    <View style={styles.switch} accessibilityRole="tablist">
++      {options.map((option) => {
++        const selected = option.value === mode;
++        return (
++          <Pressable
++            key={option.value}
++            accessibilityRole="tab"
++            accessibilityState={{ selected }}
++            onPress={() => onChange(option.value)}
++            android_ripple={{ color: systemColors.ripple }}
++            style={[styles.switchItem, selected && styles.switchSelected]}
++          >
++            <Text variant="label" weight={selected ? 'semibold' : 'regular'}>
++              {option.label}
++            </Text>
++          </Pressable>
++        );
++      })}
++    </View>
++  );
++}
++
++/**
++ * Chapter sheet. Without `chapterId` it adds a chapter (web `AddWorkItemButton`: a catalog chapter
++ * not yet in the budget, or a custom name) with its first empty item; with `chapterId` it renames
++ * or deletes that chapter (web chapter header).
++ */
++export function ChapterSheet({
++  chapterId,
++  budget,
++  catalogRecord,
++  captureConfirmation,
++  close,
++  addWorkItem,
++  renameWorkItem,
++  removeWorkItem,
++}: BudgetSheetNavigation & {
++  chapterId?: string;
++  budget: Budget | undefined;
++  catalogRecord: CatalogRecord | null;
++  addWorkItem(name: string, partId?: string): boolean;
++  renameWorkItem(id: string, name: string): void;
++  removeWorkItem(id: string): boolean;
++}) {
++  const [mode, setMode] = useState<Mode>('catalog');
++  const [name, setName] = useState('');
++  const [rename, setRename] = useState<string | null>(null);
++  const chapter = chapterId ? budget?.workItems.find((item) => item.id === chapterId) : undefined;
++  const parts = useMemo(
++    () => (catalogRecord ? catalogView(catalogRecord).parts : []),
++    [catalogRecord],
++  );
++  const available = useMemo(
++    () =>
++      parts
++        .filter(
++          (part) =>
++            !budget?.workItems.some(
++              (item) =>
++                item.catalogPartId === part.id || (!item.catalogPartId && item.name === part.name),
++            ),
++        )
++        .sort((a, b) => compareSpanish(a.name, b.name)),
++    [parts, budget],
++  );
++
++  if (!budget)
++    return (
++      <View style={styles.missing}>
++        <Text tone="muted">Este presupuesto no está abierto para edición.</Text>
++        <Button label={t('common.close')} variant="secondary" onPress={close} />
++      </View>
++    );
++
++  const add = (chapterName: string, partId?: string) => {
++    const trimmed = chapterName.trim();
++    if (!trimmed || !captureConfirmation().isCurrent()) return;
++    if (addWorkItem(trimmed, partId)) close();
++  };
++
++  if (chapterId) {
++    if (!chapter)
++      return (
++        <View style={styles.missing}>
++          <Text tone="muted">Este capítulo ya no existe.</Text>
++          <Button label={t('common.close')} variant="secondary" onPress={close} />
++        </View>
++      );
++    const remove = () => {
++      const confirmation = captureConfirmation();
++      Alert.alert(t('editor.deleteWorkItemTitle'), t('editor.deleteWorkItemMessage'), [
++        { text: t('common.cancel'), style: 'cancel' },
++        {
++          text: t('common.delete'),
++          style: 'destructive',
++          onPress: () => {
++            if (!confirmation.isCurrent()) return;
++            if (removeWorkItem(chapter.id)) close();
++          },
++        },
++      ]);
++    };
++    return (
++      <>
++        <Stack.Screen options={{ title: 'Editar capítulo' }} />
++        <KeyboardAwareScrollView
++          style={styles.screen}
++          contentContainerStyle={styles.content}
++          keyboardShouldPersistTaps="handled"
++        >
++          <Card style={styles.card}>
++            <TextField
++              label="Nombre del capítulo"
++              value={rename ?? chapter.name}
++              autoCapitalize="sentences"
++              onChangeText={(value) => {
++                setRename(value);
++                // An empty name is not a valid chapter: it is kept local until there is text.
++                if (value.trim() && captureConfirmation().isCurrent())
++                  renameWorkItem(chapter.id, value);
++              }}
++              onBlur={() => setRename(null)}
++              testID="chapter-name"
++            />
++            <Text variant="caption" tone="muted">
++              {chapter.tasks.length === 1 ? '1 partida' : `${chapter.tasks.length} partidas`}
++            </Text>
++          </Card>
++          <Button label="Hecho" onPress={close} />
++          <Button
++            label="Eliminar capítulo"
++            icon="trash-2"
++            variant="danger"
++            onPress={remove}
++            testID="chapter-delete"
++          />
++        </KeyboardAwareScrollView>
++      </>
++    );
++  }
++
++  return (
++    <>
++      <Stack.Screen options={{ title: t('addWorkItem.button') }} />
++      <KeyboardAwareScrollView
++        style={styles.screen}
++        contentContainerStyle={styles.content}
++        keyboardShouldPersistTaps="handled"
++      >
++        <ModeSwitch mode={mode} onChange={setMode} />
++        {mode === 'catalog' ? (
++          available.length ? (
++            <ListGroup>
++              {available.map((part) => (
++                <ListRow
++                  key={part.id}
++                  icon="book-open"
++                  title={part.name}
++                  subtitle={`${part.concepts.length} partidas`}
++                  onPress={() => add(part.name, part.id)}
++                  testID={`catalog-part-${part.id}`}
++                />
++              ))}
++            </ListGroup>
++          ) : (
++            <Text variant="label" tone="muted">
++              {parts.length
++                ? 'Todos los capítulos del catálogo ya están añadidos.'
++                : 'Tu catálogo aún no tiene capítulos. Añade uno personalizado.'}
++            </Text>
++          )
++        ) : (
++          <Card style={styles.card}>
++            <TextField
++              label="Nombre del capítulo"
++              value={name}
++              placeholder={t('addWorkItem.customPlaceholder')}
++              autoCapitalize="sentences"
++              autoFocus
++              returnKeyType="done"
++              onChangeText={setName}
++              onSubmitEditing={() => add(name)}
++              testID="chapter-custom-name"
++            />
++            <Button
++              label={t('common.add')}
++              disabled={!name.trim()}
++              onPress={() => add(name)}
++              testID="chapter-add"
++            />
++          </Card>
++        )}
++      </KeyboardAwareScrollView>
++    </>
++  );
++}
++
++const styles = StyleSheet.create({
++  screen: { flex: 1, backgroundColor: colors.canvas },
++  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
++  card: { gap: spacing[3] },
++  switch: {
++    flexDirection: 'row',
++    padding: spacing[1],
++    borderRadius: 999,
++    backgroundColor: colors['surface-muted'],
++  },
++  switchItem: {
++    flex: 1,
++    minHeight: 36,
++    alignItems: 'center',
++    justifyContent: 'center',
++    borderRadius: 999,
++    overflow: 'hidden',
++  },
++  switchSelected: { backgroundColor: colors.surface },
++  missing: {
++    flex: 1,
++    alignItems: 'center',
++    justifyContent: 'center',
++    gap: spacing[3],
++    padding: spacing[6],
++  },
++});
+diff --git a/apps/mobile/src/features/budgets/ItemSheet.tsx b/apps/mobile/src/features/budgets/ItemSheet.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/ItemSheet.tsx
+@@ -0,0 +1,250 @@
++import { useMemo, useState } from 'react';
++import { Alert, StyleSheet, View } from 'react-native';
++import { Stack } from 'expo-router';
++import { KeyboardAwareScrollView, KeyboardToolbar } from 'react-native-keyboard-controller';
++import { decimal, formatEuros, unitLabel, unitPrice } from '@bg/domain';
++import { catalogView, type CatalogRecord } from '@bg/domain/catalog/record';
++import { searchTariffs } from '@bg/domain/catalog/search';
++import type { ItemInput } from '@bg/domain/construction-document';
++import { t } from '@bg/domain/i18n';
++import type { Budget } from '@bg/domain/types';
++import { colors, spacing } from '@bg/ui-tokens';
++import { HeaderIconButton } from '../../navigation/HeaderIconButton';
++import { Button, Card, ListGroup, ListRow, Text, TextField } from '../../ui';
++import { itemAmount, multiplierOf } from './model';
++import type { BudgetSheetNavigation } from './sheetPorts';
++import { UnitPicker } from './UnitPicker';
++
++/** Text of a number field: what the user typed, or the stored value when it changed elsewhere. */
++function useNumberText(value: number) {
++  const [text, setText] = useState(value ? String(value).replace('.', ',') : '');
++  const [synced, setSynced] = useState(value);
++  if (synced !== value) {
++    setSynced(value);
++    if (decimal(text) !== value) setText(value ? String(value).replace('.', ',') : '');
++  }
++  return [text, setText] as const;
++}
++
++/**
++ * Item sheet (one row of the web's `EditableRow`): description, quantity and price with the decimal
++ * keyboard and the «anterior / siguiente / hecho» toolbar, unit, the amount from `@bg/domain` and
++ * the chapter's catalog prices (web `CatalogSelector`). Measured quantities and composed prices are
++ * read-only, as on the web; their lines are edited on the web for now.
++ */
++export function ItemSheet({
++  chapterId,
++  itemId,
++  budget,
++  readOnly,
++  catalogRecord,
++  captureConfirmation,
++  close,
++  updateTask,
++  removeTask,
++  applyCatalogConcept,
++}: BudgetSheetNavigation & {
++  chapterId: string;
++  itemId: string;
++  budget: Budget | undefined;
++  readOnly: boolean;
++  catalogRecord: CatalogRecord | null;
++  updateTask(chapterId: string, itemId: string, patch: ItemInput): void;
++  removeTask(chapterId: string, itemId: string): boolean;
++  applyCatalogConcept(itemId: string, conceptId: string, partId?: string): void;
++}) {
++  const chapter = budget?.workItems.find((item) => item.id === chapterId);
++  const task = chapter?.tasks.find((item) => item.id === itemId);
++  const [quantity, setQuantity] = useNumberText(task?.quantity ?? 0);
++  const [price, setPrice] = useNumberText(task?.price ?? 0);
++  const [query, setQuery] = useState('');
++  const catalog = useMemo(
++    () => (catalogRecord ? catalogView(catalogRecord) : null),
++    [catalogRecord],
++  );
++  const partId =
++    chapter?.catalogPartId ?? catalog?.parts.find((part) => part.name === chapter?.name)?.id;
++  const tariffs = useMemo(
++    () => (catalog && partId ? catalog.tariffs.filter((tariff) => tariff.partId === partId) : []),
++    [catalog, partId],
++  );
++  const results = useMemo(() => searchTariffs(tariffs, query).slice(0, 30), [tariffs, query]);
++
++  if (!budget || !chapter || !task)
++    return (
++      <View style={styles.missing}>
++        <Text tone="muted">Esta partida ya no existe.</Text>
++        <Button label={t('common.close')} variant="secondary" onPress={close} />
++      </View>
++    );
++
++  const update = (patch: ItemInput) => updateTask(chapter.id, task.id, patch);
++  const multiplier = multiplierOf(budget);
++
++  const remove = () => {
++    const confirmation = captureConfirmation();
++    Alert.alert('¿Eliminar partida?', 'Se quitará esta partida del presupuesto.', [
++      { text: t('common.cancel'), style: 'cancel' },
++      {
++        text: t('common.delete'),
++        style: 'destructive',
++        onPress: () => {
++          if (!confirmation.isCurrent()) return;
++          if (removeTask(chapter.id, task.id)) close();
++        },
++      },
++    ]);
++  };
++
++  return (
++    <>
++      <Stack.Screen
++        options={{
++          title: readOnly ? 'Partida' : 'Editar partida',
++          headerRight: () => (
++            <HeaderIconButton icon="check" label="Hecho" onPress={close} testID="item-done" />
++          ),
++        }}
++      />
++      <KeyboardAwareScrollView
++        style={styles.screen}
++        contentContainerStyle={styles.content}
++        keyboardShouldPersistTaps="handled"
++        bottomOffset={64}
++        testID="item-sheet"
++      >
++        <Card style={styles.card}>
++          <TextField
++            label={t('common.description')}
++            value={task.description}
++            placeholder={t('common.description')}
++            multiline
++            autoCapitalize="sentences"
++            autoCorrect
++            editable={!readOnly}
++            onChangeText={(description) => update({ description })}
++            testID="item-description"
++          />
++          <View style={styles.row}>
++            <View style={styles.half}>
++              <TextField
++                label="Cantidad"
++                value={quantity}
++                placeholder="0"
++                keyboardType="decimal-pad"
++                editable={!readOnly && !task.measured}
++                hint={task.measured ? 'Calculada con las líneas de medición' : undefined}
++                onChangeText={(text) => {
++                  setQuantity(text);
++                  update({ quantity: decimal(text) });
++                }}
++                testID="item-quantity"
++              />
++            </View>
++            <View style={styles.half}>
++              <TextField
++                label={multiplier > 1 ? 'Precio base (€)' : 'Precio (€)'}
++                value={price}
++                placeholder="0"
++                keyboardType="decimal-pad"
++                editable={!readOnly && !task.composed}
++                hint={task.composed ? 'Calculado con la descomposición del precio' : undefined}
++                onChangeText={(text) => {
++                  setPrice(text);
++                  update({ price: decimal(text) });
++                }}
++                testID="item-price"
++              />
++            </View>
++          </View>
++          <UnitPicker value={task.unit} disabled={readOnly} onChange={(unit) => update({ unit })} />
++          <View
++            style={styles.amountRow}
++            accessible
++            accessibilityLabel={`${t('editor.amount')} ${formatEuros(itemAmount(budget, task))}`}
++          >
++            <Text variant="label" tone="muted">
++              {t('editor.amount')}
++              {multiplier > 1
++                ? ` · ${formatEuros(unitPrice(task, multiplier))}/${unitLabel(task.unit)} con recargo`
++                : ''}
++            </Text>
++            <Text variant="title" tone="strong" style={styles.tabular} testID="item-amount">
++              {formatEuros(itemAmount(budget, task))}
++            </Text>
++          </View>
++        </Card>
++
++        {!readOnly && tariffs.length ? (
++          <View style={styles.block}>
++            <Text variant="label" weight="semibold" tone="muted">
++              Aplicar tarifa del catálogo · {chapter.name}
++            </Text>
++            <TextField
++              label="Buscar partidas del capítulo"
++              hideLabel
++              value={query}
++              placeholder="Buscar partida"
++              onChangeText={setQuery}
++              returnKeyType="search"
++            />
++            {results.length ? (
++              <ListGroup>
++                {results.map((tariff) => (
++                  <ListRow
++                    key={tariff.id}
++                    title={tariff.description}
++                    subtitle={`${formatEuros(tariff.basePrice)}/${unitLabel(tariff.unit)}`}
++                    onPress={() => applyCatalogConcept(task.id, tariff.id, tariff.partId)}
++                  />
++                ))}
++              </ListGroup>
++            ) : (
++              <Text variant="label" tone="muted">
++                No hay coincidencias en este capítulo. Prueba otra descripción.
++              </Text>
++            )}
++          </View>
++        ) : null}
++
++        {!readOnly ? (
++          <Button
++            label="Eliminar partida"
++            icon="trash-2"
++            variant="danger"
++            onPress={remove}
++            testID="item-delete"
++          />
++        ) : null}
++      </KeyboardAwareScrollView>
++      <KeyboardToolbar>
++        <KeyboardToolbar.Prev />
++        <KeyboardToolbar.Next />
++        <KeyboardToolbar.Done text="Hecho" />
++      </KeyboardToolbar>
++    </>
++  );
++}
++
++const styles = StyleSheet.create({
++  screen: { flex: 1, backgroundColor: colors.canvas },
++  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
++  card: { gap: spacing[3] },
++  row: { flexDirection: 'row', gap: spacing[3] },
++  half: { flex: 1 },
++  amountRow: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    justifyContent: 'space-between',
++    gap: spacing[2],
++  },
++  tabular: { fontVariant: ['tabular-nums'] },
++  block: { gap: spacing[2] },
++  missing: {
++    flex: 1,
++    alignItems: 'center',
++    justifyContent: 'center',
++    gap: spacing[3],
++    padding: spacing[6],
++  },
++});
+diff --git a/apps/mobile/src/features/budgets/ProtectedBudgetSheetUnavailable.tsx b/apps/mobile/src/features/budgets/ProtectedBudgetSheetUnavailable.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/ProtectedBudgetSheetUnavailable.tsx
+@@ -0,0 +1,14 @@
++import { Stack } from 'expo-router';
++import { Notice, Screen } from '../../ui';
++
++/** Static destinations cannot edit until the base screen can grant a live sheet scope. */
++export function ProtectedBudgetSheetUnavailable() {
++  return (
++    <>
++      <Stack.Screen options={{ title: 'Borrador protegido BC3' }} />
++      <Screen edges={[]}>
++        <Notice tone="warning">Esta hoja del borrador protegido BC3 no está disponible.</Notice>
++      </Screen>
++    </>
++  );
++}
+diff --git a/apps/mobile/src/features/budgets/StructureSheet.tsx b/apps/mobile/src/features/budgets/StructureSheet.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/StructureSheet.tsx
+@@ -0,0 +1,365 @@
++import { useMemo, useState } from 'react';
++import { StyleSheet, useWindowDimensions, View } from 'react-native';
++import { Stack } from 'expo-router';
++import { KeyboardAwareScrollView, KeyboardToolbar } from 'react-native-keyboard-controller';
++import { decimal, formatEuros, formatQuantity, unitLabel } from '@bg/domain';
++import { conceptKey, structureFromSelection } from '@bg/domain/budget-structure/model';
++import { compareSpanish, searchCatalogParts } from '@bg/domain/catalog/search';
++import type { ChapterInput } from '@bg/domain/construction-document';
++import type { Budget, CatalogPart } from '@bg/domain/types';
++import { colors, spacing } from '@bg/ui-tokens';
++import { HeaderIconButton } from '../../navigation/HeaderIconButton';
++import {
++  Button,
++  Card,
++  Checkbox,
++  ListGroup,
++  Notice,
++  Text,
++  TextField,
++  isAndroid,
++  isIOS,
++  touchTarget,
++} from '../../ui';
++import type { BudgetSheetNavigation } from './sheetPorts';
++
++export interface StructureSnapshot {
++  budget: Budget;
++  parts: CatalogPart[];
++}
++
++/**
++ * Guided creation from the catalog (web `BudgetStructureButton`): chapters → items of each chapter
++ * with an optional quantity → review and order → the structure is appended with
++ * `structureFromSelection` and the destination's append operation.
++ */
++export function StructureSheet({
++  snapshot,
++  stale,
++  captureConfirmation,
++  close,
++  appendStructure,
++}: BudgetSheetNavigation & {
++  snapshot: StructureSnapshot | null;
++  stale: boolean;
++  appendStructure(chapters: ChapterInput[], expected: Budget): boolean;
++}) {
++  const { width, fontScale } = useWindowDimensions();
++  // Keep the title and both touch targets at large text sizes on narrow screens.
++  const compactHeader = width / fontScale < 260;
++  const [step, setStep] = useState(0);
++  const [partIds, setPartIds] = useState<string[]>([]);
++  const [selected, setSelected] = useState<string[]>([]);
++  const [quantities, setQuantities] = useState<Record<string, string>>({});
++  const [query, setQuery] = useState('');
++  const [error, setError] = useState('');
++  const parts = useMemo(() => snapshot?.parts ?? [], [snapshot]);
++  const selectable = useMemo(() => parts.filter((part) => part.concepts.length > 0), [parts]);
++  const reviewStep = partIds.length + 1;
++  const review = step === reviewStep;
++  const currentPart =
++    step > 0 && !review ? parts.find((part) => part.id === partIds[step - 1]) : undefined;
++  const visible = useMemo(
++    () => (currentPart ? (searchCatalogParts([currentPart], query)[0]?.concepts ?? []) : []),
++    [currentPart, query],
++  );
++  const picked = partIds.flatMap((partId) => {
++    const part = parts.find((item) => item.id === partId);
++    return (
++      part?.concepts
++        .filter((concept) => selected.includes(conceptKey(partId, concept.id)))
++        .map((concept) => ({ partId, concept })) ?? []
++    );
++  });
++  const ordered = partIds.filter((id) => picked.some((item) => item.partId === id));
++  const stepTitle =
++    step === 0 ? 'Capítulos' : review ? 'Revisión' : (currentPart?.name ?? 'Partidas');
++  const heading =
++    step === 0
++      ? '¿Qué capítulos vas a incluir?'
++      : review
++        ? 'Revisa la estructura'
++        : `Elige partidas de ${currentPart?.name ?? 'este capítulo'}`;
++
++  const togglePart = (partId: string) =>
++    setPartIds((old) =>
++      old.includes(partId) ? old.filter((id) => id !== partId) : [...old, partId],
++    );
++  const toggleConcept = (partId: string, conceptId: string) => {
++    const key = conceptKey(partId, conceptId);
++    if (selected.includes(key)) {
++      setSelected((old) => old.filter((value) => value !== key));
++      setQuantities((old) => {
++        const next = { ...old };
++        delete next[key];
++        return next;
++      });
++    } else setSelected((old) => [...old, key]);
++  };
++  const move = (partId: string, delta: number) =>
++    setPartIds((old) => {
++      const next = [...old];
++      const index = next.indexOf(partId);
++      const target = ordered[ordered.indexOf(partId) + delta];
++      const other = target ? next.indexOf(target) : -1;
++      if (other >= 0) [next[index], next[other]] = [next[other]!, next[index]!];
++      return next;
++    });
++  const go = (delta: number) => {
++    setQuery('');
++    setError('');
++    setStep((old) => old + delta);
++  };
++  const confirm = () => {
++    if (stale || !snapshot || !captureConfirmation().isCurrent()) return;
++    try {
++      const keys = picked
++        .filter((item) => ordered.includes(item.partId))
++        .map((item) => conceptKey(item.partId, item.concept.id));
++      const chapters = structureFromSelection(
++        snapshot.parts,
++        ordered,
++        keys,
++        Object.fromEntries(keys.map((key) => [key, decimal(quantities[key] ?? '')])),
++      );
++      if (appendStructure(chapters, snapshot.budget)) close();
++    } catch (e) {
++      setError(e instanceof Error ? e.message : 'No se ha podido añadir la estructura.');
++    }
++  };
++
++  return (
++    <>
++      <Stack.Screen
++        options={{
++          title: 'Estructura',
++          headerBackButtonDisplayMode: 'minimal',
++          headerBackVisible: step === 0 && !isIOS,
++          // The iOS form sheet has its own one-screen native stack and no system back button.
++          headerLeft:
++            step > 0
++              ? () => (
++                  <HeaderIconButton
++                    icon="chevron-left"
++                    label="Volver al paso anterior"
++                    onPress={() => go(-1)}
++                  />
++                )
++              : isIOS
++                ? () => <HeaderIconButton icon="x" label="Cerrar asistente" onPress={close} />
++                : undefined,
++          headerRight: () => (
++            <Button
++              label={compactHeader ? '' : review ? 'Crear' : 'Continuar'}
++              accessibilityLabel={review ? 'Crear estructura' : 'Continuar'}
++              icon={compactHeader ? (review ? 'check' : 'chevron-right') : undefined}
++              variant="link"
++              style={styles.headerAction}
++              disabled={stale || (review ? !picked.length : step === 0 && !partIds.length)}
++              onPress={review ? confirm : () => go(1)}
++              testID={review ? 'structure-confirm' : 'structure-next'}
++            />
++          ),
++        }}
++      />
++      <KeyboardAwareScrollView
++        // A new step starts at the top (its own scroll view).
++        key={step}
++        style={styles.screen}
++        contentContainerStyle={styles.content}
++        keyboardShouldPersistTaps="handled"
++        bottomOffset={96}
++        testID="structure-sheet"
++      >
++        <View style={styles.intro}>
++          <Text variant="caption" weight="semibold" tone="muted" accessibilityRole="text">
++            Paso {step + 1} de {partIds.length + 2} · {stepTitle}
++          </Text>
++          <Text variant="title" tone="strong">
++            {heading}
++          </Text>
++          <Text variant="label" tone="muted" weight="regular">
++            {step === 0
++              ? 'Empieza por los capítulos de la reforma. Después revisarás sus partidas por separado.'
++              : review
++                ? 'Ordena los capítulos y comprueba las cantidades antes de pasar al editor.'
++                : 'Elige las partidas que necesitas. Puedes indicar una cantidad ahora o completarla después.'}
++          </Text>
++        </View>
++        {stale ? (
++          <Notice tone="danger" plain>
++            El presupuesto o el catálogo ha cambiado. Cierra el asistente y vuelve a abrirlo para
++            revisar la selección.
++          </Notice>
++        ) : null}
++        {error ? (
++          <Notice tone="danger" plain>
++            {error}
++          </Notice>
++        ) : null}
++
++        {step === 0 ? (
++          selectable.length ? (
++            <Card style={styles.list}>
++              {selectable.map((part) => (
++                <Checkbox
++                  key={part.id}
++                  checked={partIds.includes(part.id)}
++                  onChange={() => togglePart(part.id)}
++                  accessibilityLabel={part.name}
++                >
++                  <Text weight="medium">{part.name}</Text>
++                  <Text variant="caption" tone="muted">
++                    {part.concepts.length} {part.concepts.length === 1 ? 'partida' : 'partidas'}
++                  </Text>
++                </Checkbox>
++              ))}
++            </Card>
++          ) : (
++            <Text tone="muted">Tu catálogo no tiene partidas todavía.</Text>
++          )
++        ) : null}
++
++        {currentPart ? (
++          <>
++            <TextField
++              label="Buscar partidas"
++              hideLabel
++              value={query}
++              placeholder={`Buscar en ${currentPart.name}`}
++              onChangeText={setQuery}
++              returnKeyType="search"
++            />
++            <Card style={styles.list}>
++              {visible.map((concept) => {
++                const key = conceptKey(currentPart.id, concept.id);
++                const isSelected = selected.includes(key);
++                return (
++                  <View key={key} style={styles.concept}>
++                    <Checkbox
++                      checked={isSelected}
++                      onChange={() => toggleConcept(currentPart.id, concept.id)}
++                      accessibilityLabel={concept.description}
++                    >
++                      <Text>{concept.description}</Text>
++                      <Text variant="caption" tone="muted">
++                        {formatEuros(concept.basePrice)}/{unitLabel(concept.unit)}
++                      </Text>
++                    </Checkbox>
++                    {isSelected ? (
++                      <View style={styles.quantity}>
++                        <TextField
++                          label={`Cantidad (${unitLabel(concept.unit)})`}
++                          accessibilityLabel={`Cantidad para ${concept.description}`}
++                          value={quantities[key] ?? ''}
++                          placeholder="0"
++                          keyboardType="decimal-pad"
++                          returnKeyType={isAndroid ? 'done' : undefined}
++                          submitBehavior={isAndroid ? 'blurAndSubmit' : undefined}
++                          onChangeText={(value) =>
++                            setQuantities((old) => ({ ...old, [key]: value }))
++                          }
++                        />
++                      </View>
++                    ) : null}
++                  </View>
++                );
++              })}
++              {!visible.length ? (
++                <Text variant="label" tone="muted">
++                  No hay coincidencias en este capítulo.
++                </Text>
++              ) : null}
++            </Card>
++          </>
++        ) : null}
++
++        {review
++          ? ordered.map((partId) => {
++              const part = parts.find((item) => item.id === partId);
++              if (!part) return null;
++              const concepts = picked
++                .filter((item) => item.partId === partId)
++                .sort((a, b) => compareSpanish(a.concept.description, b.concept.description));
++              return (
++                <Card key={partId} style={styles.list}>
++                  <View style={styles.reviewHeading}>
++                    <Text weight="semibold" tone="strong" style={styles.flex}>
++                      {part.name}
++                    </Text>
++                    <Button
++                      label="Subir"
++                      variant="ghost"
++                      icon="arrow-up"
++                      accessibilityLabel={`Subir ${part.name}`}
++                      disabled={ordered.indexOf(partId) === 0}
++                      onPress={() => move(partId, -1)}
++                    />
++                    <Button
++                      label="Bajar"
++                      variant="ghost"
++                      icon="arrow-down"
++                      accessibilityLabel={`Bajar ${part.name}`}
++                      disabled={ordered.indexOf(partId) === ordered.length - 1}
++                      onPress={() => move(partId, 1)}
++                    />
++                  </View>
++                  <ListGroup>
++                    {concepts.map(({ concept }) => {
++                      const quantity = decimal(quantities[conceptKey(partId, concept.id)] ?? '');
++                      return (
++                        <View key={concept.id} style={styles.reviewItem}>
++                          <View style={styles.flex}>
++                            <Text>{concept.description}</Text>
++                            <Text variant="caption" tone="muted">
++                              {quantity > 0
++                                ? `${formatQuantity(quantity)} ${unitLabel(concept.unit)}`
++                                : 'Cantidad pendiente'}
++                            </Text>
++                          </View>
++                          <Button
++                            label="Quitar"
++                            variant="ghost"
++                            accessibilityLabel={`Quitar ${concept.description}`}
++                            onPress={() => toggleConcept(partId, concept.id)}
++                          />
++                        </View>
++                      );
++                    })}
++                  </ListGroup>
++                </Card>
++              );
++            })
++          : null}
++
++        <Text variant="label" tone="muted" accessibilityLiveRegion="polite">
++          {picked.length} {picked.length === 1 ? 'partida seleccionada' : 'partidas seleccionadas'}
++        </Text>
++      </KeyboardAwareScrollView>
++      {isIOS ? (
++        <KeyboardToolbar>
++          <KeyboardToolbar.Done text="Hecho" />
++        </KeyboardToolbar>
++      ) : null}
++    </>
++  );
++}
++
++const styles = StyleSheet.create({
++  headerAction: { minWidth: touchTarget },
++  screen: { flex: 1, backgroundColor: colors.canvas },
++  content: { padding: spacing[4], gap: spacing[4], paddingBottom: spacing[12] },
++  intro: { gap: spacing[1] },
++  list: { gap: spacing[3] },
++  concept: { gap: spacing[2] },
++  quantity: { marginLeft: spacing[8] },
++  reviewHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
++  reviewItem: {
++    flexDirection: 'row',
++    alignItems: 'center',
++    gap: spacing[2],
++    padding: spacing[3],
++    backgroundColor: colors.surface,
++  },
++  flex: { flex: 1 },
++});
+diff --git a/apps/mobile/src/features/budgets/sheetPorts.ts b/apps/mobile/src/features/budgets/sheetPorts.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/src/features/budgets/sheetPorts.ts
+@@ -0,0 +1,7 @@
++export const PROTECTED_BUDGET_ROUTE_ID = 'bc3-draft';
++
++/** Target and lifetime are owned by the route, not by the shared sheet. */
++export interface BudgetSheetNavigation {
++  close(): void;
++  captureConfirmation(): { isCurrent(): boolean };
++}
+diff --git a/apps/mobile/tests/budgetSheetRoutes.test.tsx b/apps/mobile/tests/budgetSheetRoutes.test.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/mobile/tests/budgetSheetRoutes.test.tsx
+@@ -0,0 +1,79 @@
++import type { PropsWithChildren } from 'react';
++import { router } from 'expo-router';
++import { act, renderRouter, screen, waitFor } from 'expo-router/testing-library';
++import {
++  ProtectedBudgetBinding,
++  type ProtectedBudgetDependencies,
++} from '../src/platform/protectedBudgetBinding';
++import { coordinator, repositories, useBudgetStore, useSessionStore } from '../src/state/stores';
++import { setMockUser } from './helpers';
++
++const uid = 'sheet-routes';
++
++beforeEach(() => {
++  coordinator.resetSession(null);
++  setMockUser({ uid });
++  jest.clearAllMocks();
++});
++
++it.each(['chapter', 'item', 'structure'] as const)(
++  'el enlace directo de la hoja protegida %s se cierra sin binding',
++  async (sheet) => {
++    const app = await renderRouter('./app', { initialUrl: `/budgets/bc3-draft/${sheet}` });
++    expect(
++      await screen.findByText('Esta hoja del borrador protegido BC3 no está disponible.'),
++    ).toBeOnTheScreen();
++    expect(app.getSegments()).toContain('bc3-draft');
++    expect(app.getSegments()).not.toContain('[budgetId]');
++    expect(useBudgetStore.getState().draft).toBeNull();
++    expect(repositories.budget.createBudget).not.toHaveBeenCalled();
++  },
++);
++
++it.each(['chapter', 'item', 'structure'] as const)(
++  'la hoja protegida %s no adopta un borrador de solicitud ni consulta el puerto aunque se inyecte',
++  async (sheet) => {
++    const resolveCallable = jest.fn(() => {
++      throw Error('La hoja no debe resolver callables');
++    });
++    const readStorage = jest.fn(() => ({ copies: [] }));
++    const updateStorage = jest.fn(() => false);
++    const value: ProtectedBudgetDependencies = {
++      transport: {
++        functions: { httpsCallable: resolveCallable },
++        names: { status: 'status', newDraft: 'newDraft', commit: 'commit' },
++        decodeDocument: () => null,
++      },
++      readAccess: () => ({ read: true, write: true }),
++      subscribeAccess: () => () => {},
++      storage: { read: readStorage, update: updateStorage },
++    };
++    const app = await renderRouter('./app', {
++      initialUrl: '/budgets',
++      wrapper: ({ children }: PropsWithChildren) => (
++        <ProtectedBudgetBinding value={value}>{children}</ProtectedBudgetBinding>
++      ),
++    });
++    await waitFor(() => expect(useSessionStore.getState().status).toBe('ready'));
++    await act(async () =>
++      useBudgetStore.getState().startDraftFromLead({
++        id: 'lead-1',
++        contact: { name: 'Cliente de la solicitud' },
++      }),
++    );
++    const draft = useBudgetStore.getState().draft;
++    expect(draft?.sourceLeadId).toBe('lead-1');
++    await act(async () => router.push(`/budgets/bc3-draft/${sheet}?budgetId=new&leadId=lead-1`));
++    expect(
++      await screen.findByText('Esta hoja del borrador protegido BC3 no está disponible.'),
++    ).toBeOnTheScreen();
++    expect(app.getSegments()).toContain('bc3-draft');
++    expect(app.getSegments()).not.toContain('[budgetId]');
++    expect(useBudgetStore.getState().draft).toBe(draft);
++    expect(resolveCallable).not.toHaveBeenCalled();
++    expect(readStorage).not.toHaveBeenCalled();
++    expect(updateStorage).not.toHaveBeenCalled();
++    expect(repositories.budget.createBudget).not.toHaveBeenCalled();
++    expect(repositories.budget.saveBudget).not.toHaveBeenCalled();
++  },
++);

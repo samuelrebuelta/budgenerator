@@ -1,13 +1,13 @@
 import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
-import { firebaseApp, useFirebaseEmulators } from './app';
+import { firebaseApp, useFirebaseEmulators, webFirebaseEmulatorEndpoints } from './app';
 
 function createFirestore(): Firestore {
   const db = getFirestore(firebaseApp);
   if (useFirebaseEmulators)
     connectFirestoreEmulator(
       db,
-      import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST ?? '127.0.0.1',
-      Number(import.meta.env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT ?? 8280),
+      webFirebaseEmulatorEndpoints.firestoreHost,
+      Number(webFirebaseEmulatorEndpoints.firestorePort),
     );
   return db;
 }

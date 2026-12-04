@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.budgenerator.bg018.share'
+version = '0.0.0'
+
+android {
+  namespace 'com.budgenerator.bg018.share'
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+}

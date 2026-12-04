@@ -1,11 +1,25 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { Button, IconButton } from '@/shared/ui';
+import { readStarterDataset } from '@/features/company-setup/dataset';
 import { AppTourContext } from './context';
-import { isWelcomeTourPending, markWelcomeTourComplete } from './model';
+import {
+  consumeAfterSetupTourPending,
+  isAfterSetupTourPending,
+  isWelcomeTourPending,
+  markWelcomeTourComplete,
+} from './model';
 
-const steps = [
+const fullTourSteps = [
   {
     path: '/budgets',
     target: '[data-tour="budget-create"]',
@@ -49,6 +63,11 @@ const steps = [
       'Cuando el cliente acepta el presupuesto, conviértelo en proyecto para seguir partidas, registrar imprevistos y consultar la evolución por fecha.',
   },
 ] as const;
+
+const afterSetupSteps = fullTourSteps.filter(
+  ({ target }) => target !== '[data-tour="category-import"]',
+);
+type TourVariant = 'full' | 'after-setup';
 
 interface SpotlightRect {
   top: number;
@@ -97,25 +116,40 @@ function RenovatorMascot() {
 export function AppTourProvider({ userId, children }: { userId?: string; children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  const [tour, setTour] = useState<{ uid: string | undefined; variant: TourVariant } | null>(null);
+  const open = tour !== null && tour.uid === userId;
+  const steps = open && tour.variant === 'after-setup' ? afterSetupSteps : fullTourSteps;
   const [spotlight, setSpotlight] = useState<SpotlightRect | null>(null);
-  const autoStarted = useRef(false);
+  const legacyStartedFor = useRef<string | null>(null);
   const previousStepPath = useRef<string | null>(null);
   const stepIndex = steps.findIndex((step) => step.path === location.pathname);
   const currentStep = stepIndex >= 0 ? steps[stepIndex] : null;
 
-  useEffect(() => {
-    if (!userId || autoStarted.current || !isWelcomeTourPending(userId)) return;
-    autoStarted.current = true;
+  // Closing a manual tour on Presupuestos is not a new visit to that page.
+  const onRouteEntered = useEffectEvent((pathname: string, userId: string | undefined) => {
+    if (!userId || open) return;
+    if (readStarterDataset() && isAfterSetupTourPending(userId)) {
+      if (pathname === '/budgets' && consumeAfterSetupTourPending(userId)) {
+        previousStepPath.current = null;
+        setTour({ uid: userId, variant: 'after-setup' });
+      }
+      return;
+    }
+    if (legacyStartedFor.current === userId || !isWelcomeTourPending(userId)) return;
+    legacyStartedFor.current = userId;
     previousStepPath.current = null;
-    setOpen(true);
-    if (location.pathname !== '/budgets') navigate('/budgets', { replace: true });
-  }, [location.pathname, navigate, userId]);
+    setTour({ uid: userId, variant: 'full' });
+    if (pathname !== '/budgets') navigate('/budgets', { replace: true });
+  });
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => onRouteEntered(location.pathname, userId));
+    return () => cancelAnimationFrame(frame);
+  }, [location.pathname, userId]);
 
   const closeTour = useCallback(() => {
     if (userId) markWelcomeTourComplete(userId);
     previousStepPath.current = null;
-    setOpen(false);
+    setTour(null);
     setSpotlight(null);
   }, [userId]);
 
@@ -131,9 +165,9 @@ export function AppTourProvider({ userId, children }: { userId?: string; childre
   const startTour = useCallback(() => {
     previousStepPath.current = null;
     setSpotlight(null);
-    setOpen(true);
+    setTour({ uid: userId, variant: 'full' });
     if (location.pathname !== '/budgets') navigate('/budgets');
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, userId]);
 
   const goToStep = (index: number) => {
     const nextStep = steps[index];

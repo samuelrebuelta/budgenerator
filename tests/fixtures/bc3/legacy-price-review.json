@@ -1,0 +1,179 @@
+{
+  "historicalMerge": {
+    "schemaVersion": 1,
+    "kind": "catalog",
+    "header": {
+      "owner": "",
+      "version": "FIEBDC-3/2020",
+      "program": "BudGenerator",
+      "title": "Mi catálogo",
+      "priceLabels": [],
+      "charset": "ANSI",
+      "comment": "",
+      "informationType": 1
+    },
+    "settings": {
+      "currency": "EUR",
+      "decimals": {
+        "quantity": 2,
+        "yield": 3,
+        "price": 2,
+        "amount": 2
+      },
+      "percentages": {
+        "indirect": "0",
+        "general": "0",
+        "profit": "0",
+        "discount": "0",
+        "vat": "0"
+      }
+    },
+    "rootConceptId": "c0",
+    "concepts": {
+      "c0": {
+        "id": "c0",
+        "code": "CATALOGO##",
+        "unit": "",
+        "summary": "Mi catálogo",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c1": {
+        "id": "c1",
+        "code": "C01#",
+        "unit": "",
+        "summary": "Capitulo",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c2": {
+        "id": "c2",
+        "code": "P0001",
+        "unit": "ud",
+        "summary": "Partida",
+        "prices": ["987654.32"],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      }
+    },
+    "tree": [
+      {
+        "id": "n1",
+        "conceptId": "c1",
+        "factor": "",
+        "quantity": "1",
+        "children": [
+          {
+            "id": "n2",
+            "conceptId": "c2",
+            "factor": "",
+            "quantity": "1",
+            "children": []
+          }
+        ]
+      }
+    ],
+    "extensions": [],
+    "business": {
+      "name": "",
+      "clientName": "",
+      "address": "",
+      "date": "2026-02-01",
+      "budgetNumber": "",
+      "ivaRate": 0.1
+    }
+  },
+  "legacyGroupedSettings": {
+    "schemaVersion": 1,
+    "kind": "budget",
+    "header": {
+      "owner": "X",
+      "version": "FIEBDC-3/2020",
+      "program": "P",
+      "title": "Obra",
+      "priceLabels": ["COSTE", "VENTA"],
+      "charset": "ANSI",
+      "comment": "",
+      "informationType": 2
+    },
+    "settings": {
+      "currency": "JPY",
+      "decimals": {
+        "quantity": 0,
+        "yield": 0,
+        "price": 0,
+        "amount": 0
+      },
+      "percentages": {
+        "indirect": "0",
+        "general": "0",
+        "profit": "0",
+        "discount": "0",
+        "vat": "21"
+      },
+      "sourceRecord": "~K|0\\0\\0\\0\\0\\0\\0\\0\\JPY\\2\\2\\3\\3\\3\\2\\3\\2\\USD\\|0\\0\\0\\0\\21\\|"
+    },
+    "rootConceptId": "c1",
+    "concepts": {
+      "c1": {
+        "id": "c1",
+        "code": "R##",
+        "unit": "",
+        "summary": "Obra",
+        "prices": [],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      },
+      "c2": {
+        "id": "c2",
+        "code": "P1",
+        "unit": "ud",
+        "summary": "Partida",
+        "prices": ["987654.32"],
+        "dates": [],
+        "type": "0",
+        "decomposition": [
+          {
+            "conceptId": "c3",
+            "factor": "1",
+            "yield": "1"
+          }
+        ]
+      },
+      "c3": {
+        "id": "c3",
+        "code": "LEAF",
+        "unit": "ud",
+        "summary": "Material",
+        "prices": ["432187.65", "1.51"],
+        "dates": [],
+        "type": "0",
+        "decomposition": []
+      }
+    },
+    "tree": [
+      {
+        "id": "n1",
+        "conceptId": "c2",
+        "factor": "2",
+        "quantity": "0.502",
+        "children": []
+      }
+    ],
+    "extensions": [],
+    "business": {
+      "name": "Obra",
+      "clientName": "Cliente sintetico",
+      "address": "Obra",
+      "date": "2026-02-01",
+      "budgetNumber": "",
+      "ivaRate": 0.21
+    }
+  }
+}

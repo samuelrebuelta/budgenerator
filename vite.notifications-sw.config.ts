@@ -1,7 +1,9 @@
 import { defineConfig, loadEnv } from 'vite';
+import { validateWebStarterRelease } from './scripts/check-starter-release.mjs';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const starterMode = validateWebStarterRelease(env);
   return {
     define: Object.fromEntries(
       [
@@ -16,7 +18,12 @@ export default defineConfig(({ mode }) => {
     build: {
       emptyOutDir: false,
       lib: {
-        entry: 'src/features/notifications/messaging-sw.ts',
+        // The app shell always imports fcm-sw.js. Demo emits a no-op at the same URL,
+        // so the rest of the PWA works without loading or initializing the Messaging SDK.
+        entry:
+          starterMode === 'demo'
+            ? 'src/features/notifications/messaging-sw.disabled.ts'
+            : 'src/features/notifications/messaging-sw.ts',
         formats: ['iife'],
         name: 'BudGeneratorMessagingWorker',
         fileName: () => 'fcm-sw.js',

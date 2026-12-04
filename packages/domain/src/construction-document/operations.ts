@@ -4,6 +4,11 @@ import { createAllocator, createConcept, type Allocator } from './factory.js';
 import { bareCode, isChapterNode, walkNodes } from './invariants.js';
 import { measurementLinesTotal } from './measurement.js';
 import { createRateResolver } from './math.js';
+import {
+  catalogCopiedConceptIds,
+  verifiedConceptPrices,
+  preparePublicPrices,
+} from './priceColumns.js';
 import { ROOT_CHAPTER_ID, ROOT_CHAPTER_NAME } from './projection.js';
 import type {
   ConstructionBusiness,
@@ -150,16 +155,60 @@ export function updateBusiness(
   };
 }
 
-function newItemConcept(alloc: Allocator, input: ItemInput, code?: string): FiebdcConcept {
-  const price = input.price ?? 0;
+function newItemConcept(
+  alloc: Allocator,
+  input: ItemInput,
+  settings: ConstructionContent['settings'],
+  code?: string,
+): FiebdcConcept {
   const cost = input.cost ?? 0;
   return createConcept(alloc.conceptId(), code ?? alloc.itemCode(), {
     summary: input.description ?? '',
     unit: normalizeUnit(input.unit ?? 'm2'),
-    prices: [amountText(price, 'El precio')],
+    ...(input.price !== undefined
+      ? manualPrices([amountText(input.price, 'El precio')], [], settings)
+      : {}),
     ...(cost ? { cost: amountText(cost, 'El coste') } : {}),
     ...(input.text ? { text: input.text } : {}),
   });
+}
+
+export function manualPrices(
+  prices: string[],
+  labels: string[],
+  { currency, decimals }: ConstructionContent['settings'],
+) {
+  return {
+    prices,
+    priceLabels: labels,
+    priceEvidence: {
+      origin: 'manual' as const,
+      prices: [...prices],
+      labels: [...labels],
+      monetary: { currency, decimals: { ...decimals } },
+    },
+  };
+}
+
+function withEditedPrice(content: ConstructionContent, concept: FiebdcConcept, price: number) {
+  const value = amountText(price, 'El precio');
+  try {
+    const fromCatalog =
+      concept.priceLabels === undefined && catalogCopiedConceptIds(content).has(concept.id);
+    const verified = verifiedConceptPrices(concept, content.header.priceLabels, fromCatalog);
+    if (!concept.priceEvidence)
+      return { ...verified, ...manualPrices([value], [], content.settings), dates: [] };
+    return {
+      ...verified,
+      ...manualPrices([value, ...verified.prices.slice(1)], verified.priceLabels ?? [], {
+        ...content.settings,
+        ...concept.priceEvidence.monetary,
+      }),
+    };
+  } catch {
+    // A price entered explicitly replaces an unverifiable historical vector.
+    return { ...concept, ...manualPrices([value], [], content.settings), dates: [] };
+  }
 }
 
 export function addChapter<T extends ConstructionContent>(
@@ -206,7 +255,7 @@ export function addItem<T extends ConstructionContent>(
   input: ItemInput = {},
 ): { document: T; nodeId: string } {
   const alloc = createAllocator(content);
-  const concept = newItemConcept(alloc, input);
+  const concept = newItemConcept(alloc, input, content.settings);
   const node: FiebdcNode = {
     id: alloc.nodeId(),
     conceptId: concept.id,
@@ -247,7 +296,8 @@ export function updateItem<T extends ConstructionContent>(
   if (patch.price !== undefined) {
     if (concept.decomposition.length)
       throw new Error('El precio de esta partida se calcula con su descomposición.');
-    conceptPatch.prices = [amountText(patch.price, 'El precio'), ...concept.prices.slice(1)];
+    concept = withEditedPrice(content, concept, patch.price);
+    conceptPatch.prices = concept.prices;
   }
   if (patch.cost !== undefined) conceptPatch.cost = amountText(patch.cost, 'El coste');
   if (Object.keys(conceptPatch).length) {
@@ -262,7 +312,13 @@ export function updateItem<T extends ConstructionContent>(
     if (node.measurement?.lines.length)
       throw new Error('La cantidad de esta partida se calcula con sus mediciones.');
     const quantity = amountText(patch.quantity, 'La cantidad');
-    next = replaceNode(next, nodeId, (current) => ({ ...current, quantity }));
+    next = replaceNode(next, nodeId, (current) => {
+      const updated = { ...current, quantity };
+      // A declared total without breakdown remains editable. Do not export the old
+      // ~M over the new quantity, or merely discard it when the input did not change.
+      if (parseDecimal(current.quantity) !== patch.quantity) delete updated.measurement;
+      return updated;
+    });
   }
   return collectGarbage(next);
 }
@@ -293,18 +349,23 @@ export function flattenItemPrice<T extends ConstructionContent>(content: T, node
   const node = locate(content, nodeId);
   const concept = content.concepts[node.conceptId];
   if (!concept?.decomposition.length) return content;
-  const price = createRateResolver(content).rate(concept.id);
+  const verified = preparePublicPrices(content, { channel: 'bc3' });
+  const price = createRateResolver(verified).rate(concept.id);
   let next: T = content;
-  let target = concept;
+  let target = verified.concepts[concept.id]!;
   if (isSharedConcept(content, concept.id, nodeId)) {
     const alloc = createAllocator(content);
-    target = { ...concept, id: alloc.conceptId(), code: alloc.itemCode() };
+    target = { ...target, id: alloc.conceptId(), code: alloc.itemCode() };
     next = replaceNode(next, nodeId, (current) => ({ ...current, conceptId: target.id }));
   }
   next = withConcept(next, {
     ...target,
     decomposition: [],
-    prices: [formatDecimal(price, 6), ...target.prices.slice(1)],
+    ...manualPrices(
+      [formatDecimal(price, 6), ...target.prices.slice(1)],
+      target.priceLabels ?? [],
+      verified.settings,
+    ),
   });
   return collectGarbage(next);
 }
@@ -321,11 +382,13 @@ export function copyConcept<T extends ConstructionContent>(
   copied = new Map<string, string>(),
 ): { document: T; conceptId: string } {
   let document = target;
+  // A transfer cannot turn an indistinguishable legacy single price into local provenance.
   const copy = (id: string): string => {
     const existing = copied.get(id);
     if (existing) return existing;
-    const concept = source.concepts[id];
-    if (!concept) throw new Error('El concepto de origen no existe.');
+    const original = source.concepts[id];
+    if (!original) throw new Error('El concepto de origen no existe.');
+    const concept = verifiedConceptPrices(original, source.header.priceLabels, true);
     const decomposition = concept.decomposition.map((line) => ({
       ...line,
       conceptId: copy(line.conceptId),
@@ -335,6 +398,11 @@ export function copyConcept<T extends ConstructionContent>(
         bareCode(candidate.code) === bareCode(concept.code) &&
         candidate.summary === concept.summary &&
         candidate.unit === concept.unit &&
+        candidate.cost === concept.cost &&
+        JSON.stringify(candidate.priceLabels) === JSON.stringify(concept.priceLabels) &&
+        JSON.stringify(candidate.priceEvidence) === JSON.stringify(concept.priceEvidence) &&
+        JSON.stringify(candidate.dates) === JSON.stringify(concept.dates) &&
+        JSON.stringify(candidate.privatePrices) === JSON.stringify(concept.privatePrices) &&
         JSON.stringify(candidate.prices) === JSON.stringify(concept.prices) &&
         JSON.stringify(candidate.decomposition) === JSON.stringify(decomposition),
     );
@@ -423,13 +491,13 @@ export function updateCatalogConcept<T extends ConstructionContent>(
 ): T {
   const concept = content.concepts[conceptId];
   if (!concept) throw new Error('No se encuentra la partida del catálogo.');
-  const next: FiebdcConcept = { ...concept };
+  let next: FiebdcConcept = { ...concept };
   if (patch.description !== undefined) next.summary = patch.description;
   if (patch.unit !== undefined) next.unit = normalizeUnit(patch.unit);
   if (patch.price !== undefined) {
     if (concept.decomposition.length)
       throw new Error('El precio de esta partida se calcula con su descomposición.');
-    next.prices = [amountText(patch.price, 'El precio'), ...concept.prices.slice(1)];
+    next = withEditedPrice(content, next, patch.price);
   }
   if (patch.cost !== undefined) next.cost = amountText(patch.cost, 'El coste');
   return withConcept(content, next);

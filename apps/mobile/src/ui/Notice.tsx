@@ -40,6 +40,8 @@ export interface NoticeProps {
   icon?: IconName;
   /** `plain` is the web's inline `Alert plain`: text only, no box. */
   plain?: boolean;
+  /** Group a text-only notice so its role is exposed to assistive technology. */
+  accessible?: boolean;
   children?: ReactNode;
   testID?: string;
 }
@@ -50,6 +52,7 @@ export function Notice({
   title,
   icon,
   plain = false,
+  accessible,
   children,
   testID,
 }: NoticeProps) {
@@ -57,6 +60,7 @@ export function Notice({
   return (
     <View
       testID={testID}
+      accessible={accessible}
       accessibilityRole={tone === 'danger' ? 'alert' : 'summary'}
       accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
       style={[

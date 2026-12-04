@@ -7,3 +7,5 @@ export * from './factory.js';
 export * from './projection.js';
 export * from './operations.js';
 export * from './storage.js';
+export * from './priceColumns.js';
+export * from './settingsColumns.js';

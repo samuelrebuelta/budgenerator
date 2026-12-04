@@ -20,12 +20,36 @@ export function syncStatus(key: string, pending: boolean, error?: unknown) {
   }));
 }
 const flushers = new Set<() => Promise<void>>();
+const confirmedWrites = new Set<{ promise: Promise<unknown>; isCurrent: () => boolean }>();
 let scheduledFlush: ReturnType<typeof setTimeout> | null = null;
 export function registerFlusher(flush: () => Promise<void>) {
   flushers.add(flush);
 }
+
+/** Flush joins this attempt, but cannot replay it or retain a retryable error. */
+export function trackConfirmedWrite<T>(
+  key: string,
+  isCurrent: () => boolean,
+  write: () => Promise<T>,
+): Promise<T> {
+  const promise = Promise.resolve()
+    .then(write)
+    .finally(() => {
+      confirmedWrites.delete(attempt);
+      if (isCurrent()) syncStatus(key, false);
+    });
+  const attempt = { promise, isCurrent };
+  confirmedWrites.add(attempt);
+  syncStatus(key, true);
+  return promise;
+}
+
 export async function flushWrites() {
-  await Promise.all([...flushers].map((flush) => flush()));
+  const inFlight = [...confirmedWrites].filter(({ isCurrent }) => isCurrent());
+  await Promise.all([
+    ...[...flushers].map((flush) => flush()),
+    ...inFlight.map(({ promise }) => promise),
+  ]);
 }
 export function scheduleFlushWrites() {
   if (scheduledFlush !== null) return;

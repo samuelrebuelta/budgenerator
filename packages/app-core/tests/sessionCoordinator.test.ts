@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSessionCoordinator, type SessionUser } from '../src/sessionCoordinator';
+import {
+  createSessionCoordinator,
+  type SessionCoordinatorOptions,
+  type SessionUser,
+} from '../src/sessionCoordinator';
 import {
   configureOfflineStorage,
   readOfflineValue,
@@ -12,7 +16,9 @@ import { memoryDraftStorage, memoryKeyValueStore } from './memoryPorts';
 
 const alice: SessionUser = { uid: 'alice', email: 'alice@example.test' };
 
-function coordinator(overrides: { loadStores?: () => Promise<unknown> } = {}) {
+function coordinator(
+  overrides: Partial<Pick<SessionCoordinatorOptions<SessionUser>, 'loadStores'>> = {},
+) {
   const { drafts, items } = memoryDraftStorage();
   const resetStores = vi.fn();
   const loadStores = vi.fn(overrides.loadStores ?? (async () => undefined));
@@ -45,13 +51,39 @@ describe('coordinador de sesión compartido', () => {
     expect(getMemoryResource('private:alice:leads')).toBeUndefined();
     expect([...items.keys()]).toEqual(['cimbra-draft:bob:budget']);
     expect(resetStores).toHaveBeenCalledTimes(2);
-    expect(session.sessionStore.getState()).toEqual({ uid: 'bob', status: 'idle', error: null });
+    expect(session.sessionStore.getState()).toEqual({
+      uid: 'bob',
+      status: 'idle',
+      error: null,
+      startupDiagnostic: null,
+    });
+  });
+
+  it('reset_clears_only_the_outgoing_setup_key_and_preserves_unrelated_budget_draft_during_setup', () => {
+    const setup = memoryDraftStorage(new Map([['bg-setup-draft:alice', 'A']]));
+    const session = createSessionCoordinator({
+      resetStores() {},
+      async loadStores() {},
+      async probe() {},
+      drafts: setup.drafts,
+      clearSetupDraft: (uid) => setup.drafts.removeItem(`bg-setup-draft:${uid}`),
+    });
+    session.resetSession('alice');
+    setup.items.set('bg-setup-draft:bob', 'B');
+    setup.items.set('cimbra-draft:bob:budget', 'presupuesto');
+    session.resetSession('alice');
+    expect(setup.items.get('bg-setup-draft:alice')).toBe('A');
+    session.resetSession('bob');
+    expect([...setup.items]).toEqual([
+      ['bg-setup-draft:bob', 'B'],
+      ['cimbra-draft:bob:budget', 'presupuesto'],
+    ]);
   });
 
   it('carga las stores y queda lista; sin red abre el shell con lo restaurado', async () => {
     const online = coordinator();
     await online.session.loadSession(alice);
-    expect(online.loadStores).toHaveBeenCalledWith(alice);
+    expect(online.loadStores).toHaveBeenCalledWith(alice, expect.any(Function));
     expect(online.session.sessionStore.getState().status).toBe('ready');
 
     setConnectivityPort({ isOnline: () => false });
@@ -65,12 +97,44 @@ describe('coordinador de sesión compartido', () => {
 
   it('un fallo sólo de red deja la sesión lista y marca la app sin conexión', async () => {
     const { session } = coordinator({
-      loadStores: () =>
-        Promise.reject(Object.assign(new Error('offline'), { code: 'unavailable' })),
+      async loadStores(_user, report) {
+        report('profile/loadProfile · unavailable');
+        throw Object.assign(new Error('offline'), { code: 'unavailable' });
+      },
     });
     session.resetSession(null);
     await session.loadSession(alice);
-    expect(session.sessionStore.getState()).toMatchObject({ status: 'ready', error: null });
+    expect(session.sessionStore.getState()).toMatchObject({
+      status: 'ready',
+      error: null,
+      startupDiagnostic: null,
+    });
     expect(networkStore.getState().online).toBe(false);
+  });
+
+  it('no publica diagnósticos de una carga anterior si cambia la cuenta', async () => {
+    const old = Promise.withResolvers<void>();
+    const bob: SessionUser = { uid: 'bob', email: 'bob@example.test' };
+    const { session, loadStores } = coordinator({
+      async loadStores(user, report) {
+        if (user.uid !== alice.uid) return;
+        await old.promise;
+        report('profile/loadProfile · permission-denied');
+        throw { code: 'permission-denied' };
+      },
+    });
+
+    const oldSession = session.loadSession(alice);
+    await vi.waitFor(() => expect(loadStores).toHaveBeenCalledWith(alice, expect.any(Function)));
+    await session.loadSession(bob);
+    old.resolve();
+    await oldSession;
+
+    expect(session.sessionStore.getState()).toMatchObject({
+      uid: bob.uid,
+      status: 'ready',
+      error: null,
+      startupDiagnostic: null,
+    });
   });
 });

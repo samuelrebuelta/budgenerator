@@ -1,11 +1,21 @@
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
-import type { ProjectAssignment } from '@bg/domain/project/types';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import type { ProjectAssignment, ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
-import { useProjectMutation } from '../../../../../src/features/projects/mutations';
+import { CanonicalProjectSheet } from '../../../../../src/features/projects/CanonicalProjectSheet';
+import {
+  projectErrorMessage,
+  useProjectMutation,
+} from '../../../../../src/features/projects/mutations';
 import { assignmentOptions, crewColor } from '../../../../../src/features/projects/team';
-import { useProjectStore, useWorkforceStore } from '../../../../../src/state/stores';
-import { Button, Card, Notice, Text } from '../../../../../src/ui';
+import { useSession } from '../../../../../src/session';
+import {
+  useNetworkStore,
+  useProjectStore,
+  useWorkforceStore,
+} from '../../../../../src/state/stores';
+import { Button, Card, LoadingScreen, Notice, Text } from '../../../../../src/ui';
 
 /**
  * «Asignar equipo» (web dialog of `ProjectTeamAssignments`) as a native sheet: active people and
@@ -15,14 +25,57 @@ import { Button, Card, Notice, Text } from '../../../../../src/ui';
  */
 export default function AssignTeamSheet() {
   const { projectId = '' } = useLocalSearchParams<{ projectId: string }>();
-  const assignments = useProjectStore((state) =>
-    state.activeProject?.id === projectId ? state.activeProject.assignments : undefined,
+  return (
+    <CanonicalProjectSheet projectId={projectId}>
+      {(project) => <AssignTeamForm key={project.id} project={project} />}
+    </CanonicalProjectSheet>
   );
+}
+
+function AssignTeamForm({ project }: { project: ProjectDetail }) {
+  const router = useRouter();
+  const { uid } = useSession();
+  const projectId = project.id;
   const members = useWorkforceStore((state) => state.members);
   const crews = useWorkforceStore((state) => state.crews);
-  const { busy, error, run } = useProjectMutation();
-  const options = assignmentOptions(members, crews, assignments ?? []);
+  const loadedUid = useWorkforceStore((state) => state.loadedUid);
+  const browserOnline = useNetworkStore((state) => state.browserOnline);
+  const [rosterError, setRosterError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const { busy, error, run } = useProjectMutation(projectId);
+  const options = assignmentOptions(members, crews, project.assignments);
   const empty = options.members.length === 0 && options.crews.length === 0;
+
+  useEffect(() => {
+    if (!uid || !browserOnline || loadedUid === uid) return;
+    let active = true;
+    void useWorkforceStore
+      .getState()
+      .loadWorkforce(uid)
+      .catch((reason: unknown) => {
+        if (active)
+          setRosterError(projectErrorMessage(reason, 'No se ha podido cargar el equipo.'));
+      });
+    return () => {
+      active = false;
+    };
+  }, [uid, loadedUid, browserOnline, attempt]);
+
+  if (loadedUid !== uid)
+    return (
+      <LoadingScreen
+        message={
+          browserOnline
+            ? 'Cargando personas y cuadrillas…'
+            : 'Conéctate a internet para cargar el equipo.'
+        }
+        error={rosterError}
+        onRetry={() => {
+          setRosterError('');
+          setAttempt((value) => value + 1);
+        }}
+      />
+    );
 
   const assign = (resourceType: ProjectAssignment['resourceType'], resourceId: string) =>
     void run(

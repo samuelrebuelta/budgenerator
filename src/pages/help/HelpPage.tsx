@@ -1,10 +1,12 @@
 import { ChevronDown, ArrowUpRight, Play } from 'lucide-react';
-import { Button, PageLayout, PageHeader, PageLink } from '@/shared/ui';
+import { Button, PageLayout, PageHeader, PageLink, buttonClassName } from '@/shared/ui';
 import { useAppTour } from '@/features/app-tour/context';
+import { starterCatalogEntry } from '@/features/company-setup/dataset';
 import { helpTopics } from './helpContent';
 
 export function HelpPage() {
   const startTour = useAppTour();
+  const starterEntry = starterCatalogEntry('help');
   return (
     <PageLayout>
       <PageHeader
@@ -13,9 +15,16 @@ export function HelpPage() {
         backTo="/projects"
         backLabel="Volver a proyectos"
         actions={
-          <Button variant="secondary" onClick={startTour}>
-            <Play size={16} aria-hidden="true" /> Ver guía interactiva
-          </Button>
+          <>
+            {starterEntry && (
+              <PageLink to={starterEntry} className={buttonClassName({ variant: 'secondary' })}>
+                Catálogo base por oficio
+              </PageLink>
+            )}
+            <Button variant="secondary" onClick={startTour}>
+              <Play size={16} aria-hidden="true" /> Ver guía interactiva
+            </Button>
+          </>
         }
       />
       <div className="grid grid-cols-1 items-start gap-7 shell:grid-cols-[200px_minmax(0,1fr)] shell:gap-12">

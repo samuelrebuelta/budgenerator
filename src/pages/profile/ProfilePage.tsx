@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { Upload, Trash2, Info } from 'lucide-react';
-import { useProfileStore } from '@/entities/profile';
+import { hasLegacyProfileDraft, useProfileStore } from '@/entities/profile';
 import { useAuthStore } from '@/entities/auth';
 import { isValidPrivacyPolicyUrl, publishHostedPrivacyNotice } from '@/entities/quote-estimator';
 import { useSearchParams } from 'react-router-dom';
 import { MAX_LOGO_SIZE } from '@/shared/lib';
 import {
+  Alert,
   Button,
   buttonClassName,
   ConfirmModal,
@@ -26,6 +27,8 @@ export function ProfilePage() {
   const online = useNetworkStore((s) => s.online);
   const updateProfile = useProfileStore((s) => s.updateProfile);
   const saveProfile = useProfileStore((s) => s.saveProfile);
+  const legacyDraft = useProfileStore(hasLegacyProfileDraft);
+  const discardLegacyDraft = useProfileStore((s) => s.discardLegacyDraftAndReload);
   const storeUploadLogo = useProfileStore((s) => s.uploadLogo);
   const removeLogo = useProfileStore((s) => s.removeLogo);
   const authEmail = useAuthStore((s) => s.user?.email ?? '');
@@ -39,7 +42,16 @@ export function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [showRemoveLogoConfirm, setShowRemoveLogoConfirm] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+
+  const handleDiscard = async () => {
+    if (!(await discardLegacyDraft())) return;
+    setError('');
+    setShowDiscardConfirm(false);
+    requestAnimationFrame(() => nameRef.current?.focus());
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -117,6 +129,20 @@ export function ProfilePage() {
           <Info size={16} className="shrink-0 mt-0.5" />
           <span>{t('profile.disclaimer')}</span>
         </div>
+        {legacyDraft && (
+          <Alert
+            tone="warning"
+            className="mb-6"
+            title="Borrador de una versión anterior"
+            action={
+              <Button variant="outline" onClick={() => setShowDiscardConfirm(true)}>
+                Descartar borrador y cargar el perfil guardado
+              </Button>
+            }
+          >
+            Los cambios de este borrador solo están en este dispositivo y no se pueden guardar.
+          </Alert>
+        )}
 
         {/* Logo */}
         <div className="mb-6">
@@ -134,7 +160,7 @@ export function ProfilePage() {
                 type="button"
                 variant="ghost"
                 onClick={() => setShowRemoveLogoConfirm(true)}
-                disabled={uploading}
+                disabled={uploading || legacyDraft}
                 loading={uploading}
                 className="text-sm text-red-500 hover:text-red-700"
               >
@@ -155,6 +181,7 @@ export function ProfilePage() {
                 type="button"
                 variant="ghost"
                 onClick={() => fileRef.current?.click()}
+                disabled={legacyDraft}
                 loading={uploading}
                 className="flex items-center gap-2 border-2 border-dashed border-gray-300 px-4 py-3 text-sm text-gray-500 hover:border-blue-400 hover:text-blue-600"
               >
@@ -167,6 +194,7 @@ export function ProfilePage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Input
+            ref={nameRef}
             id="companyName"
             label={t('profile.companyName')}
             data-tour="company-profile"
@@ -220,7 +248,7 @@ export function ProfilePage() {
         </p>
 
         <div className="mt-8 flex justify-end">
-          <Button onClick={handleSave} loading={saving}>
+          <Button onClick={handleSave} loading={saving} disabled={legacyDraft}>
             {saving ? t('common.saving') : t('common.save')}
           </Button>
         </div>
@@ -268,6 +296,16 @@ export function ProfilePage() {
         confirmLabel={t('common.delete')}
         onConfirm={handleRemoveLogo}
       />
+      {showDiscardConfirm && (
+        <ConfirmModal
+          open
+          onClose={() => setShowDiscardConfirm(false)}
+          title="Descartar borrador anterior"
+          message="Si se puede cargar el perfil guardado, se perderán los cambios de este borrador. No se cambiarán los datos del servidor."
+          confirmLabel="Descartar borrador"
+          onConfirm={handleDiscard}
+        />
+      )}
     </PageLayout>
   );
 }

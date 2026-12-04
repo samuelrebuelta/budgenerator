@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Download, X } from 'lucide-react';
-import type { ConstructionDocument } from '@/entities/construction-document';
+import type { ConstructionDocument, PriceReviewReceipt } from '@/entities/construction-document';
 import { Button, Modal } from '@/shared/ui';
-import { downloadBytes, prepareBc3Export, type PreparedExport } from '../model/download';
+import { downloadPreparedBc3, prepareBc3Export, type PreparedExport } from '../model/download';
+import { usePriceReview, type PriceReviewTarget } from '../model/usePriceReview';
+import { PriceReviewDialog } from './PriceReviewDialog';
 
 /**
  * Exports the canonical document to FIEBDC-3. When the export has warnings (data without
@@ -10,25 +12,45 @@ import { downloadBytes, prepareBc3Export, type PreparedExport } from '../model/d
  */
 export function ExportBc3Button({
   document,
+  documentId,
+  documentRevision,
   name,
   label = 'Exportar BC3',
   disabled,
 }: {
   document: ConstructionDocument | null | undefined;
+  documentId: string | undefined;
+  documentRevision: number | undefined;
   name: string;
   label?: string;
   disabled?: boolean;
 }) {
-  const [prepared, setPrepared] = useState<PreparedExport | null>(null);
+  const [pending, setPrepared] = useState<{
+    result: PreparedExport;
+    target: PriceReviewTarget;
+  } | null>(null);
   const [error, setError] = useState('');
+  const review = usePriceReview(document, documentId, documentRevision, 'bc3');
+  const prepared = pending && review.matches(pending.target) ? pending.result : null;
+  if (pending && !prepared) setPrepared(null);
+
+  const prepare = (target: PriceReviewTarget, receipt?: PriceReviewReceipt) => {
+    if (!review.matches(target))
+      throw new Error('El documento o la sesión ha cambiado. Vuelve a preparar la exportación.');
+    const result = prepareBc3Export(target.document, name, {
+      scope: target.scope,
+      review: receipt,
+    });
+    if (result.warnings.length) setPrepared({ result, target });
+    else downloadPreparedBc3(result, document);
+  };
 
   const start = () => {
     if (!document) return;
     setError('');
     try {
-      const result = prepareBc3Export(document, name);
-      if (result.warnings.length) setPrepared(result);
-      else downloadBytes(result.bytes, result.fileName);
+      const target = review.start();
+      if (target) prepare(target);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se ha podido exportar el archivo.');
     }
@@ -44,6 +66,19 @@ export function ExportBc3Button({
         <p className="field-error" role="alert">
           {error}
         </p>
+      )}
+      {review.request && (
+        <PriceReviewDialog
+          document={review.request.document}
+          plan={review.request.plan}
+          destination="bc3"
+          onClose={review.close}
+          onConfirm={(receipt) => {
+            if (!review.request) return;
+            prepare(review.request, receipt);
+            review.close();
+          }}
+        />
       )}
       <Modal
         open={!!prepared}
@@ -72,7 +107,13 @@ export function ExportBc3Button({
           </Button>
           <Button
             onClick={() => {
-              if (prepared) downloadBytes(prepared.bytes, prepared.fileName);
+              try {
+                if (prepared) downloadPreparedBc3(prepared, document);
+              } catch (cause) {
+                setError(
+                  cause instanceof Error ? cause.message : 'No se ha podido exportar el archivo.',
+                );
+              }
               setPrepared(null);
             }}
           >

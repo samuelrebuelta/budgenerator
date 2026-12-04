@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { Check, ChevronDown, Circle, ClipboardCheck, Pencil, TrendingUp } from 'lucide-react';
+import { ProjectReadError } from '@bg/firebase-api/project';
 import { useAuthStore } from '@/entities/auth';
 import { useBudgetStore } from '@/entities/budget';
 import {
@@ -32,6 +33,7 @@ import { ProjectTaskCompletionDate } from './ProjectTaskCompletionDate';
 import { ProjectEstimatedEndDate } from './ProjectEstimatedEndDate';
 import { ProjectTeamAssignments } from './ProjectTeamAssignments';
 import { usePageNavigation } from '@/shared/ui/page-view-transition';
+import { ProjectReceiptSection } from './ProjectReceiptSection';
 
 function dateLabel(value: string) {
   return new Date(`${getProjectLocalDateKey(value)}T12:00:00`).toLocaleDateString('es-ES', {
@@ -72,6 +74,7 @@ export function ProjectDetailPage() {
     key: string;
     missing: boolean;
     error: string;
+    sourceUnavailable?: boolean;
   }>({ key: '', missing: false, error: '' });
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -115,6 +118,8 @@ export function ProjectDetailPage() {
           setLoadResult({
             key: requestKey,
             missing: false,
+            sourceUnavailable:
+              reason instanceof ProjectReadError && reason.stage.startsWith('source.'),
             error: userFacingError(
               reason,
               'No se ha podido cargar el proyecto. Vuelve a intentarlo.',
@@ -223,6 +228,15 @@ export function ProjectDetailPage() {
         <Button variant="secondary" onClick={retryLoad}>
           Reintentar
         </Button>
+        {uid && loadResult.sourceUnavailable && (
+          <div className="mt-4 empty:hidden">
+            <ProjectReceiptSection
+              uid={uid}
+              projectId={projectId}
+              agreementKey="source-unavailable"
+            />
+          </div>
+        )}
       </div>
     );
   }
@@ -360,6 +374,14 @@ export function ProjectDetailPage() {
           </div>
         </dl>
       </section>
+
+      {uid && project.id === projectId && (
+        <ProjectReceiptSection
+          uid={uid}
+          projectId={projectId}
+          agreementKey={`${project.lastSupplementAction}:${project.lastSupplementId}`}
+        />
+      )}
 
       <ProjectTeamAssignments project={project} />
 

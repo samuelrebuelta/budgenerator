@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest';
 import {
+  consumeAfterSetupTourPending,
+  isAfterSetupTourPending,
   isWelcomeTourPending,
+  markAfterSetupTourPending,
   markWelcomeTourComplete,
   markWelcomeTourPending,
 } from '../src/features/app-tour/model';
@@ -43,4 +46,37 @@ it('still reads the session marker if persistent storage is blocked', () => {
   };
 
   expect(isWelcomeTourPending('session-user', session, blockedLocal)).toBe(true);
+});
+
+it('keeps the after-setup marker scoped to its UID and invisible to the legacy tour', () => {
+  const session = memoryStorage();
+  markAfterSetupTourPending('setup-user', session);
+
+  expect(isAfterSetupTourPending('setup-user', session)).toBe(true);
+  expect(isAfterSetupTourPending('other-user', session)).toBe(false);
+  expect(isWelcomeTourPending('setup-user', session, memoryStorage())).toBe(false);
+});
+
+it('replaces only a legacy marker of the same UID when setup arms the new variant', () => {
+  const session = memoryStorage();
+  const local = memoryStorage();
+  markWelcomeTourPending('setup-user', session);
+  markAfterSetupTourPending('setup-user', session);
+  expect(isWelcomeTourPending('setup-user', session, local)).toBe(false);
+
+  markWelcomeTourPending('other-user', session);
+  markAfterSetupTourPending('setup-user', session);
+  expect(isWelcomeTourPending('other-user', session, local)).toBe(true);
+});
+
+it('consumes only the visiting UID once, without losing either pending account', () => {
+  const session = memoryStorage();
+  markAfterSetupTourPending('first', session);
+  markAfterSetupTourPending('second', session);
+  expect(consumeAfterSetupTourPending('unrelated', session)).toBe(false);
+  expect(consumeAfterSetupTourPending('first', session)).toBe(true);
+  expect(consumeAfterSetupTourPending('first', session)).toBe(false);
+  expect(isAfterSetupTourPending('second', session)).toBe(true);
+  expect(consumeAfterSetupTourPending('second', memoryStorage())).toBe(false);
+  expect(consumeAfterSetupTourPending('second', session)).toBe(true);
 });

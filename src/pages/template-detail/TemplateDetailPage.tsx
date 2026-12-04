@@ -187,6 +187,8 @@ function TemplateEditor({
                   {!isNew && (
                     <ExportBc3Button
                       document={activeRecord?.document}
+                      documentId={`template/${templateId}`}
+                      documentRevision={template?.revision}
                       name={`plantilla-${templateName || 'budgenerator'}`}
                     />
                   )}

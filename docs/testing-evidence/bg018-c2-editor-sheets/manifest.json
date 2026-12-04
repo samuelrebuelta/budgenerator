@@ -1,0 +1,29 @@
+{
+  "task": "BG-018 C2 · hojas compartidas y edición protegida nativa en host",
+  "worktree": "budgenerator-candidata",
+  "baseCommit": "44b7b13f264cee732e15cbcacf27c1070fd809ce",
+  "architecture": "ses_dd2e55b94ffeWKZydA11Bw4Hd0",
+  "initialReview": "ses_dd2e55b97ffeMkkcA7TroSbyIo",
+  "runtime": "OFF sin binding. No hubo dispositivos, servicios, VM, build, egress ni commit.",
+  "patchesSha256InOrder": {
+    "01-extraccion.patch": "ec959123c94ebc5502e690567dd6426e3f652be05b834e19293fdc6b2149856d",
+    "02-medios.patch": "06d79d2fc672b512fe0d977a2eaab1c448716213785d00bb3fa15cd97631ceeb",
+    "03-cableado-host.patch": "cbe7488d51a604eaa54d2d0ef56b719bd0a2199c2d2deb7da5f357e3c065ce39"
+  },
+  "verification": {
+    "redExtraction": "Jest iOS: 6 fallos porque las rutas estáticas no se cerraban con su propia pantalla.",
+    "greenExtraction": "Jest iOS y Android: 67/67 cada uno (routers, presupuestos, paridad, guardas de salida y flujo protegido).",
+    "redReviewFindings": "Jest iOS: 3 fallos de comportamiento (capítulo vacío, valor rechazado por límite y valor rechazado por CAS).",
+    "greenReviewFindings": "Jest iOS y Android: 102/102 cada uno, incluida la regresión del callback previo de Guardar.",
+    "redWiring": "Jest iOS: un fallo porque no existía Añadir capítulo en la base protegida.",
+    "focusedCommandPerPreset": "pnpm --filter @bg/mobile test --preset jest-expo/{ios,android} --runInBand protectedBudgetDraft.test.tsx budgetSheetRoutes.test.tsx budgetParity.test.ts budgets.test.tsx bc3Destinations.test.tsx bc3Import.test.tsx unsavedChanges.test.tsx deviceSession.test.ts",
+    "focusedFinal": "iOS 114/114 y Android 114/114, 8 suites por preset.",
+    "fullJestCommandPerPreset": "pnpm --filter @bg/mobile test --preset jest-expo/{ios,android} --runInBand",
+    "fullJest": "iOS 578/578 y Android 586/586, 49 suites por preset. Cierre del cableado antes de ajustar el listener del stack; el último ajuste está cubierto por las focales finales.",
+    "pnpm test packages/app-core/tests/budgetBc3.test.ts": "43/44; sigue el RED ordinario reconcilia un alta confirmada sin doble cuota al reiniciar el store, sin cambios.",
+    "pnpm --filter @bg/mobile typecheck": "OK",
+    "pnpm exec eslint / prettier --check (archivos TS/TSX del delta)": "OK",
+    "pnpm docs:check": "70 ficheros, OK",
+    "git apply --check --whitespace=error y replay consecutivo en un temporal": "OK; postimágenes cotejadas con la candidata."
+  }
+}

@@ -11,6 +11,7 @@ const profile = createProfileStore<File>({
 
 export const useProfileStore = bindStore(profile.store);
 export const resetProfileStore = profile.reset;
+export const applySetupProfile = profile.applySetupProfile;
 
 export function setProfileAuthGetter(_fn: () => string) {
   void _fn;

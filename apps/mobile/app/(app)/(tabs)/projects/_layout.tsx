@@ -11,6 +11,7 @@ export default function ProyectosLayout() {
     <Stack>
       <Stack.Screen name="index" options={tabRootOptions('Proyectos')} />
       <Stack.Screen name="[projectId]/index" options={detailOptions('Proyecto')} />
+      <Stack.Screen name="[projectId]/payments" options={detailOptions('Cobros')} />
       <Stack.Screen
         name="[projectId]/history"
         options={sheetOptions('Evolución del proyecto', [0.75, 1])}

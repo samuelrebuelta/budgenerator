@@ -1,16 +1,22 @@
 import { useStore } from 'zustand';
-import { isBrowserDisconnected } from '@bg/app-core/network';
+import { isBrowserDisconnected, networkStore } from '@bg/app-core/network';
 import { syncStore } from '@bg/app-core/sync';
 import { showOfflineMutationToast } from '@bg/app-core/toast';
 
+/** Returns true when either the device is disconnected or the service reported unavailability. */
+export function isAppOffline(): boolean {
+  return isBrowserDisconnected() || !networkStore.getState().online;
+}
+
 /**
- * D4 / BG-012: without network the app blocks every mutation of saved data and shows the offline
- * toast. Transactions (create, accept, delete, share) are already guarded by the repositories;
- * edits of a saved budget go through the `WriteQueue`, so the screens ask here first and do not
- * apply the change. A draft is local until «Guardar», so it stays editable offline.
+ * D4 / BG-012: without network (or when Firebase is unavailable) the app blocks every mutation of
+ * saved data and shows the offline toast. Transactions (create, accept, delete, share) are already
+ * guarded by the repositories; edits of a saved budget go through the `WriteQueue`, so the screens
+ * ask here first and do not apply the change. A draft is local until «Guardar», so it stays
+ * editable offline.
  */
 export function allowSavedMutation(): boolean {
-  if (!isBrowserDisconnected()) return true;
+  if (!isAppOffline()) return true;
   showOfflineMutationToast();
   return false;
 }

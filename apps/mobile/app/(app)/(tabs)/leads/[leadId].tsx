@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Alert, Linking, StyleSheet, View } from 'react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { budgetJournalQa } from '@mobile/budget-journal-qa';
 import {
   deleteMemoryResource,
   getMemoryResource,
@@ -11,6 +12,7 @@ import { toUserMessage } from '@bg/domain/lib/errors';
 import type { QuoteLead } from '@bg/domain/quote-estimator/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import { allowSavedMutation } from '../../../../src/features/budgets/offline';
+import { useBudgetConfirmation } from '../../../../src/features/budgets/editing';
 import { LeadBudgetBadge } from '../../../../src/features/leads/LeadListRow';
 import {
   emailUrl,
@@ -57,12 +59,38 @@ async function openContact(url: string, what: string) {
  * same transaction. Without quota the draft screen shows the plan limit (D7, no purchase call).
  * The draft is local until «Guardar», so it also opens offline (D4 blocks only saved data).
  */
-function createBudgetFrom(lead: QuoteLead) {
-  if (useUserStore.getState().canCreateBudget()) useBudgetStore.getState().startDraftFromLead(lead);
-  router.navigate({ pathname: '/budgets/[budgetId]', params: { budgetId: 'new' } });
+function createBudgetFrom(
+  lead: QuoteLead,
+  navigate: ReturnType<typeof useRouter>['navigate'],
+  isCurrent: () => boolean,
+  restoreOnly = false,
+) {
+  const canCreate = useUserStore.getState().canCreateBudget();
+  const open = () => navigate({ pathname: '/budgets/[budgetId]', params: { budgetId: 'new' } });
+  if (!budgetJournalQa) {
+    if (canCreate) useBudgetStore.getState().startDraftFromLead(lead);
+    return open();
+  }
+  void Promise.resolve(
+    useBudgetStore.getState().startDraftFromLead(lead, restoreOnly || !canCreate, isCurrent),
+  ).then(
+    () => {
+      if (!isCurrent()) return;
+      if (useBudgetStore.getState().draft?.sourceLeadId === lead.id) open();
+      else Alert.alert('No hay un borrador de esta solicitud', 'Comprueba el límite de tu plan.');
+    },
+    (error: unknown) => {
+      if (isCurrent())
+        Alert.alert(
+          'No se ha podido abrir el borrador',
+          toUserMessage(error, 'Revisa el almacenamiento local.'),
+        );
+    },
+  );
 }
 
 function Unavailable({ children, testID }: { children: string; testID: string }) {
+  const router = useRouter();
   return (
     <>
       <Stack.Screen options={{ title: 'Solicitud no disponible' }} />
@@ -88,8 +116,10 @@ function Unavailable({ children, testID }: { children: string; testID: string })
  * BG-012 toast (D4); the repository guard would block it as well.
  */
 export default function LeadScreen() {
+  const router = useRouter();
   const params = useLocalSearchParams<{ leadId: string }>();
   const leadId = validLeadId(params.leadId);
+  const captureBudgetFocus = useBudgetConfirmation(`lead-budget:${leadId ?? ''}`);
   const { uid } = useSession();
   const online = useNetworkStore((state) => state.online);
   const budgets = useBudgetStore((state) => state.records);
@@ -296,10 +326,26 @@ export default function LeadScreen() {
             <Button
               label="Crear presupuesto"
               icon="file-text"
-              onPress={() => createBudgetFrom(lead)}
+              onPress={() =>
+                createBudgetFrom(lead, router.navigate, captureBudgetFocus('new', true).sameSession)
+              }
               testID="lead-create-budget"
             />
           )}
+          {budgetJournalQa && lead.budgetId ? (
+            <Button
+              label="Recuperar borrador QA de esta solicitud"
+              variant="secondary"
+              onPress={() =>
+                createBudgetFrom(
+                  lead,
+                  router.navigate,
+                  captureBudgetFocus('new', true).sameSession,
+                  true,
+                )
+              }
+            />
+          ) : null}
           {lead.budgetId && !linkedBudget ? (
             <Text variant="caption" tone="muted" style={styles.center}>
               El presupuesto enlazado ya no está disponible.

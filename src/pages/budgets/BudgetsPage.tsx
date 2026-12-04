@@ -1,5 +1,11 @@
 import { useState } from 'react';
 import {
+  formatLegacyBudgetDate,
+  INCOMPLETE_BUDGET_LIST,
+  INCOMPLETE_BUDGET_LIST_MESSAGE,
+  LEGACY_BUDGET_LABEL,
+} from '@bg/app-core/budgetConsultation';
+import {
   Plus,
   ArrowUpRight,
   FileText,
@@ -22,6 +28,7 @@ import { getBudgetSlotsUsed } from '@/shared/lib/utils';
 import { useNetworkStore } from '@/shared/model/network';
 import {
   Button,
+  Alert,
   BudgetLimitReached,
   Modal,
   PageHeader,
@@ -40,6 +47,10 @@ export function BudgetsPage() {
   const account = useUserStore((s) => s.userData);
   const canCreate = useUserStore((s) => s.canCreateBudget);
   const loaded = useBudgetStore((s) => s.loaded);
+  const legacyCount = useBudgetStore((s) => s.legacyCount);
+  const legacyEntries = useBudgetStore((s) => s.legacyEntries);
+  const incomplete = useBudgetStore((s) => s.listIssues.length > 0);
+  const hideCanonical = (legacyCount > 0 || incomplete) && budgets.length === 0;
   const online = useNetworkStore((s) => s.online);
   const deleteBudget = useBudgetStore((s) => s.deleteBudget);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -77,8 +88,12 @@ export function BudgetsPage() {
   const safePage = Math.min(page, Math.max(0, Math.ceil(filtered.length / 8) - 1));
   const visible = filtered.slice(safePage * 8, safePage * 8 + 8);
   const create = () => {
-    if (!canCreate()) setLimit(true);
-    else if (templates.length) setChooseTemplate(true);
+    if (!canCreate()) {
+      useBudgetStore.getState().startDraft(true);
+      const { draft, draftKey } = useBudgetStore.getState();
+      if (draft && draftKey === 'budget') navigate('/budget/new');
+      else setLimit(true);
+    } else if (templates.length) setChooseTemplate(true);
     else navigate('/budget/new');
   };
   if (!loaded && !online)
@@ -121,22 +136,43 @@ export function BudgetsPage() {
           }}
         />
       </div>
-      <section className="overview-grid" aria-label="Resumen de actividad">
+      {incomplete && (
+        <Alert tone="warning" title={INCOMPLETE_BUDGET_LIST} className="mb-4">
+          {INCOMPLETE_BUDGET_LIST_MESSAGE}
+        </Alert>
+      )}
+      <section
+        className={hideCanonical ? undefined : 'overview-grid'}
+        hidden={hideCanonical}
+        aria-label="Resumen de actividad"
+      >
         <div className="overview-card featured">
           <p>Valor presupuestado</p>
           <Wallet />
           <strong>{formatCurrency(totalValue)}</strong>
           <small>
-            {hasFilters
-              ? 'Suma de los presupuestos filtrados, IVA incluido'
-              : 'Total de tus presupuestos, IVA incluido'}
+            {incomplete
+              ? 'Suma de los presupuestos disponibles, IVA incluido'
+              : hasFilters
+                ? 'Suma de los presupuestos filtrados, IVA incluido'
+                : legacyCount
+                  ? 'Total en el formato actual, IVA incluido'
+                  : 'Total de tus presupuestos, IVA incluido'}
           </small>
         </div>
         <div className="overview-card">
           <p>Presupuestos</p>
           <FileText />
           <strong>{String(displayedBudgetCount).padStart(2, '0')}</strong>
-          <small>{hasFilters ? 'Presupuestos coincidentes' : 'Presupuestos guardados'}</small>
+          <small>
+            {incomplete
+              ? 'Presupuestos disponibles'
+              : hasFilters
+                ? 'Presupuestos coincidentes'
+                : legacyCount
+                  ? 'Presupuestos en el formato actual'
+                  : 'Presupuestos guardados'}
+          </small>
         </div>
         <div className="overview-card">
           <p>Tu biblioteca</p>
@@ -147,10 +183,56 @@ export function BudgetsPage() {
           </small>
         </div>
       </section>
-      <section aria-labelledby="budget-list-heading">
+      {legacyCount > 0 && (
+        <section className="mb-6" aria-labelledby="legacy-budget-list-heading">
+          <div className="list-heading">
+            <h2 id="legacy-budget-list-heading">
+              Presupuestos anteriores a BC3<span>{legacyCount}</span>
+            </h2>
+          </div>
+          {legacyEntries.length && online ? (
+            <div className="budget-list">
+              {legacyEntries.map((entry) => (
+                <PageLink
+                  key={entry.id}
+                  to={`/budget/${encodeURIComponent(entry.id)}`}
+                  className="budget-list-row"
+                >
+                  <div className="budget-identity">
+                    <span className="document-number">
+                      {entry.status === 'legacy-readable' ? entry.budgetNumber || '—' : '—'}
+                    </span>
+                    <div className="min-w-0">
+                      <h3>
+                        {entry.status === 'legacy-readable'
+                          ? entry.clientName || 'Sin cliente'
+                          : 'Datos históricos no disponibles'}
+                      </h3>
+                      <p>{LEGACY_BUDGET_LABEL} · Solo lectura</p>
+                    </div>
+                  </div>
+                  <span className="budget-date">
+                    {entry.status === 'legacy-readable' ? formatLegacyBudgetDate(entry.date) : '—'}
+                  </span>
+                  <strong className="budget-amount">
+                    {entry.status === 'legacy-readable'
+                      ? formatCurrency(entry.total)
+                      : 'Sin importe'}
+                  </strong>
+                  <ArrowUpRight size={17} className="text-ink-muted" />
+                </PageLink>
+              ))}
+            </div>
+          ) : (
+            <Alert>Conéctate para cargar el listado de presupuestos anteriores.</Alert>
+          )}
+        </section>
+      )}
+      <section aria-labelledby="budget-list-heading" hidden={hideCanonical}>
         <div className="list-heading">
           <h2 id="budget-list-heading">
-            Tus presupuestos<span>{filtered.length}</span>
+            {legacyCount ? 'Presupuestos en el formato actual' : 'Tus presupuestos'}
+            <span>{filtered.length}</span>
           </h2>
           <div className="budget-list-filters">
             <div className="search-box">
@@ -251,7 +333,15 @@ export function BudgetsPage() {
           ) : (
             <div className="empty-workspace">
               <FileText size={35} />
-              <h2>{hasFilters ? 'Sin resultados' : 'No hay presupuestos'}</h2>
+              <h2>
+                {hasFilters
+                  ? incomplete
+                    ? 'Sin resultados entre los presupuestos disponibles'
+                    : 'Sin resultados'
+                  : legacyCount
+                    ? 'No hay presupuestos en el formato actual'
+                    : 'No hay presupuestos'}
+              </h2>
               <p>
                 {hasFilters
                   ? 'No encontramos presupuestos con esos datos.'

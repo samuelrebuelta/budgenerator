@@ -24,7 +24,7 @@ import { createBudgetAcceptanceApi } from '../src/entities/budget/api/acceptance
 import { createProjectFirestoreApi } from '../src/entities/project/api/firestore';
 import { webFirestoreSdk } from '../src/shared/firebase/firestoreSdk';
 import { contentOf, encodeContent } from '../src/entities/construction-document/model';
-import legacy from './fixtures/legacyBudget.json';
+import legacy from '../packages/domain/tests/fixtures/legacyBudget.json';
 import {
   budgetRecord,
   rulesFirestore,
@@ -149,6 +149,8 @@ describe('BG-020 Gate 2: escritores ordinarios de vínculos', () => {
       database: db,
       sdk: webFirestoreSdk,
       currentUid: () => 'alice',
+      isShareSessionCurrent: () => false,
+      readAuthRevision: () => 0,
     });
     const ids = ['contender-a', 'contender-b'];
     const attempts = await Promise.allSettled(
@@ -176,6 +178,8 @@ describe('BG-020 Gate 2: escritores ordinarios de vínculos', () => {
       database: db,
       sdk: webFirestoreSdk,
       currentUid: () => 'alice',
+      isShareSessionCurrent: () => false,
+      readAuthRevision: () => 0,
     });
     const draft = budgetRecord('from-lead', { revision: 0, number: 0, sourceLeadId: 'lead-1' });
     const { record } = await assertSucceeds(budgets.createBudget('alice', draft));

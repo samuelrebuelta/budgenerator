@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { KeyboardAwareScrollView, KeyboardToolbar } from 'react-native-keyboard-controller';
 import { decimal, formatEuros, generateId } from '@bg/domain';
 import { buildProjectSupplement } from '@bg/domain/project/supplements';
+import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
 import { UnitPicker } from '../../../../../src/features/budgets/UnitPicker';
+import { CanonicalProjectSheet } from '../../../../../src/features/projects/CanonicalProjectSheet';
 import { useProjectMutation } from '../../../../../src/features/projects/mutations';
 import { useProjectStore } from '../../../../../src/state/stores';
 import { Button, Card, Notice, Text, TextField } from '../../../../../src/ui';
@@ -18,18 +20,24 @@ import { Button, Card, Notice, Text, TextField } from '../../../../../src/ui';
  */
 export default function SupplementSheet() {
   const { projectId = '' } = useLocalSearchParams<{ projectId: string }>();
-  const project = useProjectStore((state) =>
-    state.activeProject?.id === projectId ? state.activeProject : null,
+  return (
+    <CanonicalProjectSheet projectId={projectId}>
+      {(project) => <SupplementForm key={project.id} project={project} />}
+    </CanonicalProjectSheet>
   );
+}
+
+function SupplementForm({ project }: { project: ProjectDetail }) {
+  const router = useRouter();
+  const projectId = project.id;
   const [description, setDescription] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [unit, setUnit] = useState('ud');
   const [unitPrice, setUnitPrice] = useState('');
   const [requestId] = useState(() => generateId());
-  const { busy, error, run } = useProjectMutation();
+  const { busy, error, run } = useProjectMutation(projectId);
   const input = { description, quantity: decimal(quantity), unit, unitPrice: decimal(unitPrice) };
   const preview = useMemo(() => {
-    if (!project) return null;
     try {
       return buildProjectSupplement(project, requestId, input, new Date().toISOString());
     } catch {
@@ -45,7 +53,11 @@ export default function SupplementSheet() {
         await useProjectStore.getState().addSupplement(projectId, requestId, input);
         router.back();
       },
-      { feedback: 'success', fallback: 'No se ha podido guardar la ampliación.' },
+      {
+        feedback: 'success',
+        progressProjectId: projectId,
+        fallback: 'No se ha podido guardar la ampliación.',
+      },
     );
 
   return (

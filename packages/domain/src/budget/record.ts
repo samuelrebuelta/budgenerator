@@ -5,13 +5,20 @@ import {
 } from '../construction-document/index.js';
 import type { Budget } from '../types/index.js';
 
+/** Private accreditation reserved for a server-converted budget; never FIEBDC business data. */
+export type LegacyConversionMark = Readonly<
+  | { version: 1; ivaOrigin: 'absent' }
+  | { version: 1; ivaOrigin: 'explicit'; originalIvaRate: number }
+>;
+
 /** Persisted budget: workflow metadata plus the canonical FIEBDC document. */
 export interface BudgetRecord {
   id: string;
   /** Server revision this copy is based on (optimistic concurrency). 0 for drafts. */
   revision: number;
-  /** Sequential number assigned by the server counter on creation. 0 for drafts. */
+  /** 0 for local drafts or accredited persisted conversions; otherwise the assigned ordinal. */
   number: number;
+  readonly legacyConversion?: LegacyConversionMark;
   createdAt: string;
   updatedAt: string;
   acceptedAt?: string;

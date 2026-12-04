@@ -1,3 +1,5 @@
+import { isSessionCurrent } from '@bg/app-core/session';
+import { getAuth } from '@react-native-firebase/auth';
 import { existingUserStorage, userStorage } from '../platform/userStorage';
 import { DEFAULT_TAB, isTabName, type TabName } from './tabs';
 
@@ -15,9 +17,10 @@ export function readLastTab(uid: string | null): TabName {
   }
 }
 
-export function saveLastTab(uid: string | null, tab: string) {
-  if (!uid || !isTabName(tab)) return;
+export function saveLastTab(uid: string | null, tab: string, revision: number) {
+  if (!uid || !isTabName(tab) || !isSessionCurrent(uid, revision)) return;
   try {
+    if (getAuth().currentUser?.uid !== uid) return;
     userStorage(uid).set(LAST_TAB_KEY, tab);
   } catch {
     /* Storage unavailable: the app opens in Presupuestos next time. */

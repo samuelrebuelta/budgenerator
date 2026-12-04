@@ -8,6 +8,7 @@ import {
   type ConstructionDocument,
   type ConstructionDocumentKind,
 } from '@bg/domain/construction-document';
+import type { LegacyConversionMark } from '@bg/domain/budget/record';
 import type {
   DocumentReferenceLike,
   FirestoreLike,
@@ -53,9 +54,126 @@ export interface StoredDocument<R extends StoredRoot = StoredRoot> {
 /** Root of `users/{uid}/budgets/{id}`. */
 export interface BudgetRoot extends StoredRoot {
   number: number;
+  readonly legacyConversion?: LegacyConversionMark;
   acceptedAt?: string;
   projectId?: string;
   sourceLeadId?: string;
+}
+
+const budgetRootKeys = new Set([
+  'id',
+  'kind',
+  'schemaVersion',
+  'revision',
+  'contentRevision',
+  'chunkCount',
+  'createdAt',
+  'updatedAt',
+  'name',
+  'clientName',
+  'address',
+  'date',
+  'budgetNumber',
+  'ivaRate',
+  'adjustment',
+  'number',
+  'acceptedAt',
+  'projectId',
+  'sourceLeadId',
+  'legacyConversion',
+]);
+
+export class InvalidBudgetRootError extends Error {
+  constructor() {
+    super('La raíz del presupuesto no cumple el formato canónico.');
+    this.name = 'InvalidBudgetRootError';
+  }
+}
+
+function fields(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function boundedNumber(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && value >= min && value <= max;
+}
+
+function positiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function text(value: unknown, max = Infinity): value is string {
+  return typeof value === 'string' && value.length <= max;
+}
+
+function validLegacyConversion(value: unknown): value is LegacyConversionMark {
+  const mark = fields(value);
+  if (!mark || mark.version !== 1) return false;
+  if (mark.ivaOrigin === 'absent') return Object.keys(mark).length === 2;
+  return (
+    mark.ivaOrigin === 'explicit' &&
+    Object.keys(mark).length === 3 &&
+    boundedNumber(mark.originalIvaRate, 0, 1)
+  );
+}
+
+/** Validates the private root before a caller fetches any content chunks. */
+export function parseBudgetRoot(value: unknown, id: string): BudgetRoot {
+  const root = fields(value);
+  if (
+    !root ||
+    Object.keys(root).some((key) => !budgetRootKeys.has(key)) ||
+    root.id !== id ||
+    root.kind !== 'budget' ||
+    root.schemaVersion !== CONSTRUCTION_SCHEMA_VERSION ||
+    !positiveInt(root.revision) ||
+    !positiveInt(root.contentRevision) ||
+    root.contentRevision > root.revision ||
+    !positiveInt(root.chunkCount) ||
+    root.chunkCount > 8 ||
+    !text(root.createdAt, 40) ||
+    !text(root.updatedAt, 40) ||
+    !text(root.name, 200) ||
+    !text(root.clientName, 200) ||
+    !text(root.address, 300) ||
+    !text(root.date, 40) ||
+    !text(root.budgetNumber, 40) ||
+    !boundedNumber(root.ivaRate, 0, 1)
+  )
+    throw new InvalidBudgetRootError();
+  if (Object.hasOwn(root, 'adjustment')) {
+    const adjustment = fields(root.adjustment);
+    if (
+      !adjustment ||
+      Object.keys(adjustment).length !== 2 ||
+      !boundedNumber(adjustment.multiplier, 0, 11) ||
+      !text(adjustment.reason, 300)
+    )
+      throw new InvalidBudgetRootError();
+  }
+  if (root.number === 0) {
+    if (
+      !validLegacyConversion(root.legacyConversion) ||
+      root.contentRevision !== root.revision ||
+      root.acceptedAt != null ||
+      root.projectId != null ||
+      root.sourceLeadId != null
+    )
+      throw new InvalidBudgetRootError();
+  } else if (
+    !positiveInt(root.number) ||
+    Object.hasOwn(root, 'legacyConversion') ||
+    (root.acceptedAt != null && !text(root.acceptedAt)) ||
+    (root.projectId != null && !text(root.projectId)) ||
+    (root.sourceLeadId != null && !text(root.sourceLeadId, 128))
+  ) {
+    throw new InvalidBudgetRootError();
+  }
+  return root as unknown as BudgetRoot;
 }
 
 export function businessFromRoot(root: StoredRoot): ConstructionBusiness {
@@ -83,15 +201,24 @@ export async function readStoredDocument<R extends StoredRoot>(
   sdk: FirestoreSdk,
   root: DocumentReferenceLike,
   attempts = 3,
+  source: 'default' | 'server' = 'default',
+  assertCurrent?: () => void,
 ): Promise<StoredDocument<R> | null> {
-  const { doc, getDoc } = sdk;
+  const read = async (ref: DocumentReferenceLike) => {
+    assertCurrent?.();
+    if (source === 'default') return sdk.getDoc(ref);
+    const snapshot = await sdk.getDocFromServer(ref);
+    if (snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites)
+      throw new Error('No se ha podido confirmar el documento en el servidor.');
+    return snapshot;
+  };
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const rootSnap = await getDoc(root);
+    const rootSnap = await read(root);
     if (!rootSnap.exists()) return null;
     const data = rootSnap.data() as R;
     const chunks = await Promise.all(
       Array.from({ length: data.chunkCount }, (_, index) =>
-        getDoc(doc(root, 'content', String(index))),
+        read(contentChunkRef(sdk, root, index)),
       ),
     );
     const consistent = chunks.every(
@@ -116,6 +243,27 @@ export class StoredDocumentMissingError extends Error {
     super('El documento ya no existe.');
     this.name = 'StoredDocumentMissingError';
   }
+}
+
+/** Load the content of a root already read by the caller, before any transaction writes. */
+export async function readContentInTransaction(
+  sdk: FirestoreSdk,
+  transaction: TransactionLike,
+  ref: DocumentReferenceLike,
+  root: StoredRoot,
+  assertCurrent: () => void,
+) {
+  const chunks = await Promise.all(
+    Array.from({ length: root.chunkCount }, async (_, index) => {
+      assertCurrent();
+      const snap = await transaction.get(contentChunkRef(sdk, ref, index));
+      assertCurrent();
+      if (!snap.exists() || snap.data().revision !== root.contentRevision)
+        throw new RevisionConflictError();
+      return snap.data().data as string;
+    }),
+  );
+  return assembleDocument(root, decodeContent(chunks));
 }
 
 export function contentChunkRef(sdk: FirestoreSdk, root: DocumentReferenceLike, index: number) {
@@ -215,27 +363,43 @@ export async function saveStoredDocument(
   document: ConstructionDocument,
   expectedRevision: number,
   extra: Record<string, unknown> = {},
+  assertCurrent?: () => void,
 ): Promise<number> {
   return sdk.runTransaction(database, async (transaction) => {
+    assertCurrent?.();
     const snap = await transaction.get(root);
+    assertCurrent?.();
     if (!snap.exists()) throw new StoredDocumentMissingError();
     const current = snap.data() as StoredRoot;
     if (current.revision !== expectedRevision) throw new RevisionConflictError();
-    const revision = current.revision + 1;
-    const chunkCount = writeContent(sdk, transaction, root, document, revision, current.chunkCount);
-    transaction.update(root, {
-      ...businessFields(document.business),
-      adjustment: document.business.adjustment
-        ? { ...document.business.adjustment }
-        : sdk.deleteField(),
-      revision,
-      contentRevision: revision,
-      chunkCount,
-      updatedAt: new Date().toISOString(),
-      ...extra,
-    });
-    return revision;
+    return updateStoredDocumentInTransaction(sdk, transaction, root, current, document, extra)
+      .revision;
   });
+}
+
+export function updateStoredDocumentInTransaction(
+  sdk: FirestoreSdk,
+  transaction: TransactionLike,
+  ref: DocumentReferenceLike,
+  current: StoredRoot,
+  document: ConstructionDocument,
+  extra: Record<string, unknown> = {},
+) {
+  const revision = current.revision + 1;
+  const chunkCount = writeContent(sdk, transaction, ref, document, revision, current.chunkCount);
+  const updatedAt = new Date().toISOString();
+  transaction.update(ref, {
+    ...businessFields(document.business),
+    adjustment: document.business.adjustment
+      ? { ...document.business.adjustment }
+      : sdk.deleteField(),
+    revision,
+    contentRevision: revision,
+    chunkCount,
+    updatedAt,
+    ...extra,
+  });
+  return { revision, updatedAt };
 }
 
 /** Tracks the last revision this client confirmed for each stored document. */

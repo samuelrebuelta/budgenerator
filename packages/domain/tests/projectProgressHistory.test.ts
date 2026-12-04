@@ -80,6 +80,27 @@ describe('calculateProjectProgressHistory', () => {
     expect(history).toEqual([{ date: '2026-10-17', percent: 50, completedConcepts: 1 }]);
   });
 
+  it('uses the project amount only when provided and reaches 100% on the last active date', () => {
+    const original = item('original', [{ ...task('base', 10.75, '2026-11-14'), quantity: 2.5 }]);
+    const supplement = { ...task('supplement', 0.004), quantity: 1000 };
+    const voided = item('voided', [task('old', 500, '2026-11-18')], '2026-11-19');
+    const partial = [original, item('extra', [supplement]), voided];
+    const first = { date: '2026-11-14', percent: 87, completedConcepts: 1 };
+    expect(calculateProjectProgressHistory(partial, 'amount')).toEqual([{ ...first, percent: 99 }]);
+    expect(calculateProjectProgressHistory(partial, 'amount', { totalAmount: 30.88 })).toEqual([
+      first,
+    ]);
+    const complete = [
+      original,
+      item('extra', [{ ...supplement, completedAt: '2026-11-16' }]),
+      voided,
+    ];
+    expect(calculateProjectProgressHistory(complete, 'amount', { totalAmount: 30.88 })).toEqual([
+      first,
+      { date: '2026-11-16', percent: 100, completedConcepts: 2 },
+    ]);
+  });
+
   it('returns no points when no active concept has a completion date', () => {
     expect(
       calculateProjectProgressHistory([item('part-a', [task('pending', 20)])], 'amount'),

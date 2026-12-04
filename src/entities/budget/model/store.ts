@@ -4,6 +4,7 @@ import { activeRecord, createBudgetStore } from '@bg/app-core/stores/budget';
 import type { Budget } from '@/shared/types';
 import { bindStore } from '@/shared/lib/bindStore';
 import { useUserStore } from '@/entities/user';
+import { budgetConsultationEnabled } from '@/shared/firebase/legacyBudgetDemo';
 import * as budgetApi from '../api/firestore';
 import { createBudgetAcceptanceApi } from '../api/acceptance';
 import { budgetView, type BudgetRecord } from './record';
@@ -13,6 +14,7 @@ export type { TemplateSource, BudgetState } from '@bg/app-core/stores/budget';
 /** Web binding of the shared budget store (`@bg/app-core`); drafts live in `sessionStorage`. */
 const budget = createBudgetStore({
   repository: budgetApi,
+  overlay: budgetConsultationEnabled ? budgetApi : undefined,
   acceptance: async () => {
     const { db } = await import('@/shared/firebase/config');
     return createBudgetAcceptanceApi(db);
@@ -43,6 +45,10 @@ export function useActiveBudget(): Budget | undefined {
 
 export function useActiveBudgetRecord(): BudgetRecord | undefined {
   return useBudgetStore((s) => activeRecord(s));
+}
+
+export function getActiveBudgetRecord(): BudgetRecord | undefined {
+  return activeRecord(useBudgetStore.getState());
 }
 
 /** Derived views of all saved budgets. */

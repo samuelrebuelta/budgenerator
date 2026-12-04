@@ -1,11 +1,13 @@
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { formatEuros, formatQuantity, taskAmount, unitLabel } from '@bg/domain';
 import { getProjectLocalDateKey } from '@bg/domain/project/history';
 import { workItemProgress } from '@bg/domain/project/progress';
 import type { ProjectProgressMode, ProjectTask, ProjectWorkItem } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
-import { Button, Icon, isAndroid, isIOS, systemColors, Text } from '../../ui';
-import { DateField } from './DateField';
+import { Button, DateField, isAndroid, isIOS, systemColors, Text } from '../../ui';
+import { Checkmark } from '../../ui/Checkmark';
+import { useCheckmarkFeedback } from '../../ui/useCheckmarkFeedback';
+import { PENDING_TASK_LABEL } from './offlineTasks';
 import { todayDateKey } from './model';
 import { ProgressBar } from './ProjectStatusBadge';
 
@@ -22,6 +24,7 @@ export interface WorkItemHeaderProps {
   item: ProjectWorkItem;
   mode: ProjectProgressMode;
   busy: string | null;
+  online: boolean;
   onComplete: () => void;
   onCompletionDate: (dateKey: string) => void;
 }
@@ -35,6 +38,7 @@ export function WorkItemHeader({
   item,
   mode,
   busy,
+  online,
   onComplete,
   onCompletionDate,
 }: WorkItemHeaderProps) {
@@ -78,6 +82,7 @@ export function WorkItemHeader({
           label={`Cambiar fecha de finalización: el capítulo ${item.name}`}
           disabled={!!busy}
           loading={busy === `date:work:${item.id}`}
+          dialogScope={online ? 'online' : 'offline'}
           onChange={onCompletionDate}
           testID={`work-item-date-${item.id}`}
         />
@@ -91,43 +96,47 @@ export interface TaskRowProps {
   task: ProjectTask;
   last: boolean;
   busy: string | null;
-  onToggle: () => void;
+  pending: boolean;
+  online: boolean;
+  onToggle: () => boolean | undefined;
   onCompletionDate: (dateKey: string) => void;
 }
 
 /**
  * Item of a chapter: a checkbox row (Reminders style on iOS, M3 list item with a checkbox on
  * Android) with the quantity and the amount from `taskAmount`, and the completion date chip once
- * it is done. The whole row toggles; the haptic comes after the transaction succeeds.
+ * it is done. The whole row toggles; the haptic comes after the intent is saved locally.
  */
-export function TaskRow({ item, task, last, busy, onToggle, onCompletionDate }: TaskRowProps) {
+export function TaskRow({
+  item,
+  task,
+  last,
+  busy,
+  pending,
+  online,
+  onToggle,
+  onCompletionDate,
+}: TaskRowProps) {
   const key = `${item.id}:${task.id}`;
   const completed = !!task.completedAt;
+  const { scale, confirmCheck } = useCheckmarkFeedback(completed);
   const completedAt = safeDateKey(task.completedAt);
-  const loading = busy === key;
   const amount = formatEuros(taskAmount(task));
   return (
     <View style={[styles.task, last && styles.taskLast]}>
       <Pressable
         accessibilityRole="checkbox"
         accessibilityLabel={task.description || 'Partida sin descripción'}
-        accessibilityHint={completed ? 'Reabre la partida' : 'Marca la partida como terminada'}
-        accessibilityState={{ checked: completed, disabled: !!busy, busy: loading }}
+        accessibilityHint={`${completed ? 'Reabre la partida' : 'Marca la partida como terminada'}${pending ? `. ${PENDING_TASK_LABEL}` : ''}`}
+        accessibilityState={{ checked: completed, disabled: !!busy }}
         disabled={!!busy}
-        onPress={onToggle}
+        onPress={() => confirmCheck(onToggle())}
         android_ripple={{ color: systemColors.ripple }}
         style={({ pressed }) => [styles.taskPress, pressed && isIOS && styles.pressed]}
         testID={`project-task-${task.id}`}
       >
         <View style={[styles.check, completed && styles.checkOn]}>
-          {loading ? (
-            <ActivityIndicator
-              size="small"
-              color={completed ? colors['on-primary'] : colors.primary}
-            />
-          ) : completed ? (
-            <Icon name="check" size={14} color={colors['on-primary']} />
-          ) : null}
+          {completed ? <Checkmark scale={scale} /> : null}
         </View>
         <View style={styles.flex}>
           <Text tone={completed ? 'muted' : 'default'} style={completed && styles.done}>
@@ -136,6 +145,11 @@ export function TaskRow({ item, task, last, busy, onToggle, onCompletionDate }: 
           <Text variant="caption" tone="muted" style={styles.tabular}>
             {`${formatQuantity(task.quantity)} ${unitLabel(task.unit)} · ${amount}`}
           </Text>
+          {pending ? (
+            <Text variant="caption" tone="muted">
+              {PENDING_TASK_LABEL}
+            </Text>
+          ) : null}
         </View>
       </Pressable>
       {completed && completedAt ? (
@@ -147,6 +161,7 @@ export function TaskRow({ item, task, last, busy, onToggle, onCompletionDate }: 
             label={`Cambiar fecha de finalización: la partida ${task.description}`}
             disabled={!!busy}
             loading={busy === `date:task:${key}`}
+            dialogScope={online ? 'online' : 'offline'}
             onChange={onCompletionDate}
             testID={`project-task-date-${task.id}`}
           />

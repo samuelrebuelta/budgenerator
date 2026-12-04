@@ -1,0 +1,111 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -27669,7 +27669,20 @@
+   }
+   exsqlite3_mutex_leave(mutex);
+   return pVfs;
++}
++
++#if defined(BG018_VFS_HOST) && defined(BG018_HOST_TEST)
++int bg018_test_registered(const char *name){
++  exsqlite3_vfs *v;
++  exsqlite3_mutex *mutex = sqlite3MutexAlloc(SQLITE_MUTEX_STATIC_MAIN);
++  exsqlite3_mutex_enter(mutex);
++  for(v=vfsList; v; v=v->pNext){
++    if( strcmp(name,v->zName)==0 ) break;
++  }
++  exsqlite3_mutex_leave(mutex);
++  return v!=0;
+ }
++#endif
+ 
+ /*
+ ** Unlink a VFS from the linked list
+@@ -41817,7 +41830,14 @@
+ /*
+ ** Return TRUE if pFile has been renamed or unlinked since it was first opened.
+ */
++#ifdef BG018_VFS_HOST
++static int bg018Moved(unixFile *, int *);
++#endif
+ static int fileHasMoved(unixFile *pFile){
++#ifdef BG018_VFS_HOST
++  int moved;
++  if( bg018Moved(pFile, &moved) ) return moved;
++#endif
+ #if OS_VXWORKS
+   return pFile->pInode!=0 && pFile->pId!=pFile->pInode->fileId.pId;
+ #else
+@@ -47022,6 +47042,10 @@
+   return rc;
+ }
+ 
++
++#ifdef BG018_VFS_HOST
++# include "scoped_unix.inc"
++#endif
+ 
+ /*
+ ** Delete the file at zPath. If the dirSync argument is true, fsync()
+@@ -190719,11 +190743,14 @@
+ ** exsqlite3_open() and exsqlite3_open16(). The database filename "zFilename"
+ ** is UTF-8 encoded.
+ */
+-static int openDatabase(
++static int openDatabaseImpl(
+   const char *zFilename, /* Database filename UTF-8 encoded */
+   sqlite3 **ppDb,        /* OUT: Returned database handle */
+   unsigned int flags,    /* Operational flags */
+   const char *zVfs       /* Name of the VFS to use */
++#ifdef BG018_VFS_HOST
++  , exsqlite3_vfs *bgVfs /* Supplied only by the internal private constructor. */
++#endif
+ ){
+   sqlite3 *db;                    /* Store allocated handle here */
+   int rc;                         /* Return code */
+@@ -190971,8 +190998,20 @@
+ #endif
+ 
+   /* Open the backend database driver */
++#ifdef BG018_VFS_HOST
++  Bg018Scope *bgScope = (Bg018Scope *)bgVfs;
++  if( bgScope ){
++    assert( !bgScope->owner );
++    bgScope->owner = db;
++    bgScope->opening = 1;
++    db->pVfs = bgVfs;  /* Private pointer, never inserted into the VFS list. */
++  }
++#endif
+   rc = sqlite3BtreeOpen(db->pVfs, zOpen, db, &db->aDb[0].pBt, 0,
+                         flags | SQLITE_OPEN_MAIN_DB);
++#ifdef BG018_VFS_HOST
++  if( bgScope ) bgScope->opening = 0;
++#endif
+   if( rc!=SQLITE_OK ){
+     if( rc==SQLITE_IOERR_NOMEM ){
+       rc = SQLITE_NOMEM_BKPT;
+@@ -191075,8 +191114,24 @@
+ #endif
+   exsqlite3_free_filename(zOpen);
+   return rc;
++}
++
++static int openDatabase(const char *zFilename, sqlite3 **ppDb, unsigned flags, const char *zVfs){
++  return openDatabaseImpl(zFilename, ppDb, flags, zVfs
++#ifdef BG018_VFS_HOST
++                          , 0
++#endif
++  );
+ }
+ 
++#ifdef BG018_VFS_HOST
++int bg018_vfs_open(Bg018Scope *s, sqlite3 **out){
++  if( s->open_attempted || s->vfs.pNext || !bg018PrivateVfs(&s->vfs) ) return SQLITE_MISUSE;
++  s->open_attempted = 1;
++  return openDatabaseImpl(BG018_MAIN,out,SQLITE_OPEN_READWRITE|SQLITE_OPEN_NOFOLLOW|SQLITE_OPEN_PRIVATECACHE,0,&s->vfs);
++}
++#endif
++
+ 
+ /*
+ ** Open a new database handle.

@@ -1,0 +1,346 @@
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/android/build.gradle
+@@ -0,0 +1,11 @@
++plugins {
++  id 'com.android.library'
++  id 'expo-module-gradle-plugin'
++}
++
++group = 'com.budgenerator.bg019.receipts'
++version = '0.1.0'
++
++android {
++  namespace 'com.budgenerator.bg019.receipts'
++}
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/android/src/main/AndroidManifest.xml
+@@ -0,0 +1 @@
++<manifest />
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/android/src/main/java/com/budgenerator/bg019/receipts/BgReceiptRuntimeModule.kt
+@@ -0,0 +1,14 @@
++package com.budgenerator.bg019.receipts
++
++import expo.modules.kotlin.modules.Module
++import expo.modules.kotlin.modules.ModuleDefinition
++
++class BgReceiptRuntimeModule : Module() {
++  override fun definition() = ModuleDefinition {
++    Name("BgReceiptRuntime")
++
++    Function("readIdentity") {
++      appContext.reactContext?.applicationContext?.packageName?.let { mapOf("applicationId" to it) }
++    }
++  }
++}
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/expo-module.config.json
+@@ -0,0 +1,8 @@
++{
++  "platforms": ["ios", "android"],
++  "apple": {
++    "modules": ["BgReceiptRuntimeModule"],
++    "podspecPath": "ios/BgReceiptRuntime.podspec"
++  },
++  "android": { "modules": ["com.budgenerator.bg019.receipts.BgReceiptRuntimeModule"] }
++}
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/ios/BgReceiptRuntime.podspec
+@@ -0,0 +1,15 @@
++Pod::Spec.new do |s|
++  s.name = 'BgReceiptRuntime'
++  s.version = '0.1.0'
++  s.summary = 'Native application identity for BudGenerator receipts'
++  s.homepage = 'https://budgenerator.com'
++  s.author = 'BudGenerator'
++  s.license = { :type => 'Proprietary' }
++  s.source = { :path => '.' }
++  s.platform = :ios, '16.4'
++  s.swift_version = '6.0'
++  s.static_framework = true
++  s.source_files = '*.swift'
++  s.dependency 'ExpoModulesCore'
++  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
++end
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/ios/BgReceiptRuntimeModule.swift
+@@ -0,0 +1,22 @@
++import ExpoModulesCore
++import Foundation
++
++public final class BgReceiptRuntimeModule: Module {
++    public func definition() -> ModuleDefinition {
++        Name("BgReceiptRuntime")
++
++        Function("readIdentity") { () -> [String: String]? in
++            let bundle = Bundle.main
++            let name = "main.jsbundle"
++            let root = bundle.bundleURL
++            guard
++                let applicationId = bundle.bundleIdentifier,
++                let source = bundle.url(forResource: "main", withExtension: "jsbundle"),
++                source.absoluteString == root.appendingPathComponent(name, isDirectory: false).absoluteString,
++                source.resolvingSymlinksInPath().path ==
++                    root.resolvingSymlinksInPath().appendingPathComponent(name, isDirectory: false).path
++            else { return nil }
++            return ["applicationId": applicationId, "embeddedSourceURL": source.absoluteString]
++        }
++    }
++}
+--- /dev/null
++++ b/apps/mobile/modules/bg-receipt-runtime/package.json
+@@ -0,0 +1,5 @@
++{
++  "name": "@bg/receipt-runtime-native",
++  "version": "0.1.0",
++  "private": true
++}
+--- a/apps/mobile/src/platform/firebase.ts
++++ b/apps/mobile/src/platform/firebase.ts
+@@ -106,10 +106,37 @@
+   getConstants(): { scriptURL?: string };
+ }
+ 
++function nativeScriptURL() {
++  return TurboModuleRegistry.get<SourceCodeModule>('SourceCode')?.getConstants()?.scriptURL;
++}
++
+ function hasEmbeddedJavaScript() {
+-  const source = TurboModuleRegistry.get<SourceCodeModule>('SourceCode')?.getConstants()?.scriptURL;
++  const source = nativeScriptURL();
+   if (Platform.OS === 'android') return source === 'assets://index.android.bundle';
+   return Platform.OS === 'ios' && /^file:\/\/\/[^?#]+\.app\/main\.jsbundle$/.test(source ?? '');
++}
++
++const productApplicationId = 'com.budgenerator.app';
++
++interface ReceiptRuntimeModule {
++  readIdentity(): { applicationId?: string; embeddedSourceURL?: string } | null;
++}
++
++function hasProductionNativeReceiptIdentity() {
++  // Keep the module lookup and bundle resource check lazy: no work for product OFF.
++  // eslint-disable-next-line @typescript-eslint/no-require-imports
++  const { requireOptionalNativeModule } = require('expo') as typeof import('expo');
++  const identity =
++    requireOptionalNativeModule<ReceiptRuntimeModule>('BgReceiptRuntime')?.readIdentity();
++  if (identity?.applicationId !== productApplicationId) return false;
++  const source = nativeScriptURL();
++  if (Platform.OS === 'android') return source === 'assets://index.android.bundle';
++  return (
++    Platform.OS === 'ios' &&
++    typeof identity.embeddedSourceURL === 'string' &&
++    identity.embeddedSourceURL.length > 0 &&
++    source === identity.embeddedSourceURL
++  );
+ }
+ 
+ /** Local evidence only: the normal native app, with no emulator binding from this bootstrap. */
+@@ -133,11 +160,11 @@
+     return (
+       Constants.executionEnvironment === ExecutionEnvironment.Bare &&
+       config?.extra?.appVariant === 'production' &&
+-      bundleId === 'com.budgenerator.app' &&
++      bundleId === productApplicationId &&
+       config.hostUri === undefined &&
+       Constants.manifest2 === null &&
+       getApp().options.projectId === 'budgenerator' &&
+-      hasEmbeddedJavaScript()
++      hasProductionNativeReceiptIdentity()
+     );
+   } catch {
+     return false;
+--- /dev/null
++++ b/apps/mobile/tests/projectReceiptNativeRuntime.test.ts
+@@ -0,0 +1,131 @@
++const applicationId = 'com.budgenerator.app';
++const iosSource =
++  'file:///private/var/mobile/Containers/Bundle/Application/abc/BudGenerator.app/main.jsbundle';
++const androidSource = 'assets://index.android.bundle';
++
++interface Runtime {
++  os?: 'ios' | 'android';
++  manifestId?: string;
++  native?: { applicationId?: string; embeddedSourceURL?: string } | null;
++  scriptURL?: string | null;
++}
++
++function productionRuntime({
++  os = 'ios',
++  manifestId = applicationId,
++  native = { applicationId, ...(os === 'ios' ? { embeddedSourceURL: iosSource } : {}) },
++  scriptURL = os === 'ios' ? iosSource : androidSource,
++}: Runtime = {}) {
++  const dev = jest.replaceProperty(
++    globalThis as typeof globalThis & { __DEV__: boolean },
++    '__DEV__',
++    false,
++  );
++  const env = jest.replaceProperty(process, 'env', { NODE_ENV: 'test' });
++  try {
++    let allowed = false;
++    jest.isolateModules(() => {
++      jest.doMock('@react-native-firebase/app', () => ({
++        getApp: () => ({ options: { projectId: 'budgenerator' } }),
++      }));
++      jest.doMock('expo-constants', () => ({
++        __esModule: true,
++        ExecutionEnvironment: { Bare: 'bare' },
++        default: {
++          executionEnvironment: 'bare',
++          manifest2: null,
++          expoConfig: {
++            extra: { appVariant: 'production' },
++            ios: { bundleIdentifier: manifestId },
++            android: { package: manifestId },
++          },
++        },
++      }));
++      jest.doMock('react-native', () => ({
++        Platform: { OS: os },
++        TurboModuleRegistry: {
++          get: (name: string) =>
++            name === 'SourceCode' && scriptURL !== null
++              ? { getConstants: () => ({ scriptURL }) }
++              : null,
++        },
++      }));
++      jest.doMock('expo', () => ({
++        requireOptionalNativeModule: (name: string) =>
++          name === 'BgReceiptRuntime' && native !== null ? { readIdentity: () => native } : null,
++      }));
++      const { initFirebase, isProductionProjectReceiptsRuntime } =
++        require('../src/platform/firebase') as typeof import('../src/platform/firebase');
++      initFirebase();
++      allowed = isProductionProjectReceiptsRuntime();
++    });
++    return allowed;
++  } finally {
++    dev.restore();
++    env.restore();
++  }
++}
++
++it.each(['ios', 'android'] as const)(
++  'admite el ID nativo exacto y el origen embebido en %s',
++  (os) => {
++    expect(productionRuntime({ os })).toBe(true);
++  },
++);
++
++it.each<{ title: string; runtime: Runtime }>([
++  {
++    title: 'iOS con manifiesto correcto e ID nativo preview',
++    runtime: {
++      native: { applicationId: `${applicationId}.preview`, embeddedSourceURL: iosSource },
++    },
++  },
++  {
++    title: 'Android con manifiesto correcto e ID nativo preview',
++    runtime: { os: 'android', native: { applicationId: `${applicationId}.preview` } },
++  },
++  {
++    title: 'Android con ID nativo correcto y manifiesto incorrecto',
++    runtime: { os: 'android', manifestId: `${applicationId}.preview` },
++  },
++  { title: 'iOS con ID nativo desconocido', runtime: { native: { embeddedSourceURL: iosSource } } },
++  { title: 'Android con módulo nativo ausente', runtime: { os: 'android', native: null } },
++  { title: 'iOS con módulo nativo ausente', runtime: { native: null } },
++  { title: 'iOS sin recurso en el bundle principal', runtime: { native: { applicationId } } },
++  { title: 'iOS con SourceCode ausente', runtime: { scriptURL: null } },
++  {
++    title: 'iOS con JS del sandbox fuera del bundle',
++    runtime: {
++      scriptURL:
++        'file:///private/var/mobile/Containers/Data/Application/abc/Library/assets/Client.app/main.jsbundle',
++    },
++  },
++  {
++    title: 'iOS con otra instalación de la misma .app',
++    runtime: { scriptURL: iosSource.replace('/abc/', '/def/') },
++  },
++  {
++    title: 'iOS con otra .app',
++    runtime: { scriptURL: iosSource.replace('BudGenerator.app', 'Otro.app') },
++  },
++  {
++    title: 'iOS con segmentos ambiguos',
++    runtime: { scriptURL: iosSource.replace('/abc/', '/abc/../abc/') },
++  },
++  {
++    title: 'iOS con escape ambiguo',
++    runtime: { scriptURL: iosSource.replace('/abc/', '/%61bc/') },
++  },
++  { title: 'iOS con query', runtime: { scriptURL: `${iosSource}?installed=true` } },
++  { title: 'iOS con fragmento', runtime: { scriptURL: `${iosSource}#bundle` } },
++  {
++    title: 'Android con asset alternativo',
++    runtime: { os: 'android', scriptURL: 'assets://other.bundle' },
++  },
++  {
++    title: 'Android con bundle descargado',
++    runtime: { os: 'android', scriptURL: 'file:///data/user/0/com.budgenerator.app/main.jsbundle' },
++  },
++])('rechaza $title', ({ runtime }) => {
++  expect(productionRuntime(runtime)).toBe(false);
++});
+--- a/apps/mobile/tests/projectReceiptProductBinding.test.ts
++++ b/apps/mobile/tests/projectReceiptProductBinding.test.ts
+@@ -32,6 +32,7 @@
+     replaceAuth: () => void;
+     revise: () => void;
+     changeUser: () => void;
++    loadNativeIdentity: jest.Mock;
+   }) => void,
+ ) {
+   const {
+@@ -74,6 +75,13 @@
+           get: () => (scriptURL === null ? null : { getConstants: () => ({ scriptURL }) }),
+         },
+       }));
++      const loadNativeIdentity = jest.fn(() => ({
++        readIdentity: () => ({
++          applicationId: 'com.budgenerator.app',
++          embeddedSourceURL: 'file:///path/BudGenerator.app/main.jsbundle',
++        }),
++      }));
++      jest.doMock('expo', () => ({ requireOptionalNativeModule: loadNativeIdentity }));
+       jest.doMock('expo-constants', () => ({
+         __esModule: true,
+         ExecutionEnvironment: { Bare: 'bare' },
+@@ -116,6 +124,7 @@
+         changeUser: () => {
+           authUid = 'another-user';
+         },
++        loadNativeIdentity,
+       });
+     });
+   } finally {
+@@ -137,6 +146,17 @@
+     });
+   },
+ );
++
++it('sin metadatos de producto no consulta el runtime nativo ni abre Cobros', () => {
++  withProduct(
++    { metadata: null, legacyFlag: 'true' },
++    ({ init, scope, isCurrent, loadNativeIdentity }) => {
++      init();
++      expect(isCurrent(scope)).toBe(false);
++      expect(loadNativeIdentity).not.toHaveBeenCalled();
++    },
++  );
++});
+ 
+ const ordinaryPair = { uid: 'normal', projectId: 'qa-work-normal' };
+ const wrongVersion = uid.replace('-4010-', '-5010-');
+--- a/docs/specs/BG-019-pagos.md
++++ b/docs/specs/BG-019-pagos.md
+@@ -22,6 +22,7 @@
+ ## Conexión nativa de producto (apagada)
+ 
+ - Usa la app normal `APP_VARIANT=production`, `com.budgenerator.app`, con JavaScript embebido y el proyecto Firebase exacto `budgenerator`. No admite Preview, Metro, JavaScript descargado ni emuladores. No cambia la política ordinaria de NetInfo ni añade una app, un registro de capacidades o autenticación automática.
++- El identificador del manifiesto debe coincidir con el de la app instalada (`Bundle.main.bundleIdentifier` o `Context.packageName`). React Native debe indicar la URL exacta del `main.jsbundle` del bundle principal en iOS o `assets://index.android.bundle` en Android. Sin prueba nativa se mantiene apagado; con la configuración de producto vacía ni siquiera se consulta el módulo. La comprobación de estas señales en binarios Release reales de ambos simuladores sigue pendiente.
+ - La configuración local de compilación admite una única pareja aprobada de UID y obra: `bg019-receipt-qa-<UUID v4 canónico>` y `qa-work-<UID completo>`, según el alcance de `bg019-receivedday-rules`. El formato no habilita por sí solo: deben coincidir ambos valores, la sesión nativa admitida sin tenant, su revisión y la obra de destino. El punto de configuración está vacío: no hay pareja de producto verificada. Las parejas sintéticas de las pruebas no se incluyen en el código de producto.
+ - La configuración limita la interfaz, no da permisos. Las Rules aplican el grant temporal y el bloqueo de borrado de cuenta en servidor, sin lectura directa del grant por el cliente. No se consulta el historial al arrancar ni al mostrar la entrada en el detalle. Antes de plantear un piloto hacen falta una pareja aprobada, coordinación del contrato de Rules y del borrado de cuenta, y comprobación con el SDK y un binario Release reales.
+ 

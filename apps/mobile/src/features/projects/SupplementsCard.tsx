@@ -1,5 +1,5 @@
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { formatEuros, formatQuantity, unitLabel } from '@bg/domain';
 import type { ProjectDetail } from '@bg/domain/project/types';
 import { colors, spacing } from '@bg/ui-tokens';
@@ -14,10 +14,13 @@ import { formatProjectDate } from './model';
 export function SupplementsCard({
   project,
   busy,
+  canMutate,
 }: {
   project: ProjectDetail;
   busy: string | null;
+  canMutate: () => boolean;
 }) {
+  const router = useRouter();
   const count = project.supplements.length;
   return (
     <Card style={styles.card} testID="project-supplements">
@@ -36,12 +39,13 @@ export function SupplementsCard({
           variant="secondary"
           disabled={!!busy}
           accessibilityLabel="Nueva ampliación"
-          onPress={() =>
+          onPress={() => {
+            if (!canMutate()) return;
             router.push({
               pathname: '/projects/[projectId]/supplement',
               params: { projectId: project.id },
-            })
-          }
+            });
+          }}
           testID="project-supplement-add"
         />
       </View>
@@ -93,12 +97,13 @@ export function SupplementsCard({
                     variant="ghost"
                     disabled={!!busy}
                     accessibilityLabel={`Anular ampliación ${supplement.description}`}
-                    onPress={() =>
+                    onPress={() => {
+                      if (!canMutate()) return;
                       router.push({
                         pathname: '/projects/[projectId]/void',
                         params: { projectId: project.id, supplementId: supplement.id },
-                      })
-                    }
+                      });
+                    }}
                     testID={`supplement-void-${supplement.id}`}
                     style={styles.voidButton}
                   />

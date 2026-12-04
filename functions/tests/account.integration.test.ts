@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { deleteAccountData, exportAccountData } from '../src/account/account';
@@ -104,5 +105,113 @@ describe('account export', () => {
     const lead = exported.documents.find((document) => document.path.endsWith('/leads/l1'));
     expect(typeof (lead?.data as { createdAt?: unknown }).createdAt).toBe('string');
     await deleteAccountData(uid);
+  });
+});
+
+describe.skipIf(!process.env.FUNCTIONS_EMULATOR_HOST)('deleteAccount callable', () => {
+  const projectId = process.env.GCLOUD_PROJECT ?? getApp().options.projectId;
+  const endpoint = `http://${process.env.FUNCTIONS_EMULATOR_HOST}/${projectId}/europe-southwest1/deleteAccount`;
+
+  beforeAll(() => {
+    if (!projectId?.startsWith('demo-')) throw new Error('Use an isolated demo Firebase project.');
+  });
+
+  async function recentAccount() {
+    const response = await fetch(
+      `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: `rgpd-${randomUUID()}@example.test`,
+          password: 'DemoAccount1!',
+          returnSecureToken: true,
+        }),
+      },
+    );
+    expect(response.ok).toBe(true);
+    const { localId: uid, idToken } = (await response.json()) as {
+      localId: string;
+      idToken: string;
+    };
+    const root = firestore.doc(`users/${uid}`);
+    const budget = root.collection('budgets').doc('b1');
+    await Promise.all([root.set({ uid }), budget.set({ id: 'b1' })]);
+    return { uid, idToken, root, budget };
+  }
+
+  async function call(data: unknown, idToken?: string) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
+      body: JSON.stringify({ data }),
+    });
+    return { status: response.status, body: await response.json() };
+  }
+
+  async function expectIntact(account: Awaited<ReturnType<typeof recentAccount>>) {
+    await expect(auth.getUser(account.uid)).resolves.toMatchObject({ uid: account.uid });
+    expect((await account.root.get()).data()).toEqual({ uid: account.uid });
+    expect((await account.budget.get()).data()).toEqual({ id: 'b1' });
+  }
+
+  it('rejects expected A with the recent token of B before deleting anything', async () => {
+    const [a, b] = await Promise.all([recentAccount(), recentAccount()]);
+    expect(await call({ expectedUid: a.uid }, b.idToken)).toMatchObject({
+      status: 403,
+      body: { error: { status: 'PERMISSION_DENIED', details: { reason: 'account_uid_mismatch' } } },
+    });
+    await Promise.all([expectIntact(a), expectIntact(b)]);
+  });
+
+  it.each(['matched', 'legacy'])('deletes only the authenticated user (%s)', async (mode) => {
+    const [a, b] = await Promise.all([recentAccount(), recentAccount()]);
+    expect(await call(mode === 'matched' ? { expectedUid: a.uid } : null, a.idToken)).toMatchObject(
+      {
+        status: 200,
+        body: { result: { deleted: true } },
+      },
+    );
+    await expect(auth.getUser(a.uid)).rejects.toMatchObject({ code: 'auth/user-not-found' });
+    expect((await a.root.get()).exists).toBe(false);
+    expect((await a.budget.get()).exists).toBe(false);
+    await expectIntact(b);
+  });
+
+  it('rejects malformed payloads instead of falling back to legacy', async () => {
+    const a = await recentAccount();
+    for (const data of [
+      {},
+      { expectedUid: null },
+      { expectedUid: 2 },
+      { expectedUid: '' },
+      { expectedUid: ' ' },
+      { expectedUid: 'x'.repeat(129) },
+      [],
+      { expectedUid: a.uid, extra: true },
+    ]) {
+      expect(await call(data, a.idToken)).toMatchObject({
+        status: 400,
+        body: {
+          error: {
+            status: 'INVALID_ARGUMENT',
+            details: { reason: 'account_delete_invalid_payload' },
+          },
+        },
+      });
+    }
+    await expectIntact(a);
+  });
+
+  it('does not trust an expected UID without Auth', async () => {
+    const a = await recentAccount();
+    expect(await call({ expectedUid: a.uid })).toMatchObject({
+      status: 401,
+      body: { error: { status: 'UNAUTHENTICATED' } },
+    });
+    await expectIntact(a);
   });
 });

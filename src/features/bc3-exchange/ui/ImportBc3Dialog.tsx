@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, FileUp, Info, X } from 'lucide-react';
 import { parseBc3, type Bc3ParseResult } from '@/entities/construction-document';
 import {
@@ -9,7 +9,7 @@ import {
   type ConstructionDocumentKind,
 } from '@/entities/construction-document';
 import { formatCurrency } from '@/shared/lib';
-import { sessionRevision } from '@/shared/model/session';
+import { sessionRevision, sessionUid } from '@/shared/model/session';
 import { Button, Modal } from '@/shared/ui';
 import { readFileBytes } from '../model/download';
 
@@ -40,13 +40,30 @@ interface Props {
   onConfirm: (document: ConstructionDocument) => Promise<void> | void;
   label?: string;
   disabled?: boolean;
+  /** Identity of the current destination record, when importing into an existing document. */
+  scope?: object | null;
+  /** Stable destination ID; unlike the record, it must not change after its own save. */
+  destinationId?: string;
 }
+
+type FileAttempt = { scope: object; uid: string | null; revision: number };
+type Submission = { destination: object; selection: FileAttempt };
+
+const sameSession = ({ uid, revision }: FileAttempt) =>
+  uid === sessionUid() && revision === sessionRevision();
 
 /**
  * Local BC3 import: the file is read in the browser, previewed with its diagnostics and only
  * the confirmed canonical document reaches the store. Errors block confirmation.
  */
-export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', disabled }: Props) {
+export function ImportBc3Dialog({
+  target,
+  onConfirm,
+  label = 'Importar BC3',
+  disabled,
+  scope,
+  destinationId,
+}: Props) {
   const copy = TARGET_COPY[target];
   const inputId = useId();
   const [open, setOpen] = useState(false);
@@ -56,14 +73,49 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const confirming = useRef(false);
-  const revision = useRef(0);
+  const active = useRef<FileAttempt | null>(null);
+  const submitted = useRef<Submission | null>(null);
+  const [selection, setSelection] = useState<FileAttempt | null>(null);
+  const destination = useMemo(() => ({ target, destinationId }), [target, destinationId]);
+  const scopeToken = useMemo(() => ({ destination, scope }), [destination, scope]);
+  useLayoutEffect(
+    () => () => {
+      if (active.current?.scope === scopeToken) active.current = null;
+    },
+    [scopeToken],
+  );
+  useLayoutEffect(
+    () => () => {
+      if (submitted.current?.destination === destination) submitted.current = null;
+    },
+    [destination],
+  );
+  const ownsSelection = (attempt: FileAttempt) =>
+    active.current === attempt && sameSession(attempt);
+  const showSelection = selection?.scope === scopeToken && sameSession(selection);
 
-  const reset = () => {
+  const reset = useCallback(() => {
+    active.current = null;
+    submitted.current = null;
+    setSelection(null);
     setFileName('');
     setResult(null);
     setExcluded(new Set());
     setError('');
-  };
+  }, []);
+  const bindFileInput = useCallback(
+    (input: HTMLInputElement | null) => {
+      if (!input) return;
+      const cancel = (event: Event) => {
+        // File input cancellation bubbles; it isn't a request to dismiss the dialog.
+        event.stopPropagation();
+        if (!confirming.current) reset();
+      };
+      input.addEventListener('cancel', cancel);
+      return () => input.removeEventListener('cancel', cancel);
+    },
+    [reset],
+  );
   const close = () => {
     if (confirming.current) return;
     reset();
@@ -71,18 +123,22 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
   };
 
   const handleFile = async (file: File | undefined) => {
+    if (confirming.current) return;
     reset();
     if (!file) return;
+    const attempt = { scope: scopeToken, uid: sessionUid(), revision: sessionRevision() };
+    active.current = attempt;
+    setSelection(attempt);
     setFileName(file.name);
-    revision.current = sessionRevision();
     try {
-      setResult(parseBc3(await readFileBytes(file), { target }));
+      const bytes = await readFileBytes(file);
+      if (ownsSelection(attempt)) setResult(parseBc3(bytes, { target }));
     } catch {
-      setError('No se ha podido leer el archivo.');
+      if (ownsSelection(attempt)) setError('No se ha podido leer el archivo.');
     }
   };
 
-  const document = result?.document ?? null;
+  const document = showSelection ? (result?.document ?? null) : null;
   const chapters = useMemo(() => {
     if (!document) return [];
     const totals = documentTotals(document);
@@ -109,14 +165,19 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
   const errors = result?.diagnostics.filter((item) => item.severity === 'error') ?? [];
   const warnings = result?.diagnostics.filter((item) => item.severity === 'warning') ?? [];
   const totals = document && target !== 'catalog' ? documentTotals(document) : null;
-  const selectedCount = chapters.filter((chapter) => !excluded.has(chapter.id)).length;
+  const hasSelectedItems = chapters.some(({ id, items }) => items > 0 && !excluded.has(id));
 
   const confirm = async () => {
-    if (!document || errors.length || confirming.current) return;
-    if (sessionRevision() !== revision.current) {
-      setError('La sesión ha cambiado. Vuelve a seleccionar el archivo.');
+    if (
+      !document ||
+      errors.length ||
+      confirming.current ||
+      (target === 'catalog' && !hasSelectedItems)
+    )
       return;
-    }
+    if (!selection || !ownsSelection(selection)) return reset();
+    const request = { destination, selection };
+    submitted.current = request;
     confirming.current = true;
     setBusy(true);
     setError('');
@@ -126,13 +187,17 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
           ? { ...document, tree: document.tree.filter((node) => !excluded.has(node.id)) }
           : document;
       await onConfirm(pruned);
-      confirming.current = false;
-      reset();
-      setOpen(false);
+      // The write can advance the record's revision before the promise resolves.
+      if (submitted.current === request && sameSession(request.selection)) {
+        reset();
+        setOpen(false);
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se ha podido importar.');
-      confirming.current = false;
+      if (ownsSelection(selection))
+        setError(cause instanceof Error ? cause.message : 'No se ha podido importar.');
     } finally {
+      if (submitted.current === request) submitted.current = null;
+      confirming.current = false;
       setBusy(false);
     }
   };
@@ -160,10 +225,15 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
           </label>
           <input
             id={inputId}
+            ref={bindFileInput}
             type="file"
             accept=".bc3,.BC3,application/octet-stream"
             disabled={busy}
-            onChange={(event) => void handleFile(event.target.files?.[0])}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              void handleFile(file);
+            }}
             className="mt-1 block w-full text-sm"
           />
           <p className="mt-1 text-xs text-gray-500">
@@ -171,7 +241,7 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
           </p>
         </div>
 
-        {result && (
+        {showSelection && result && (
           <div className="mt-4 space-y-3" aria-live="polite">
             <dl className="bc3-summary grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
               <div>
@@ -304,7 +374,7 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
           </div>
         )}
 
-        {error && (
+        {showSelection && error && (
           <p className="field-error mt-3" role="alert">
             {error}
           </p>
@@ -318,7 +388,7 @@ export function ImportBc3Dialog({ target, onConfirm, label = 'Importar BC3', dis
             onClick={() => void confirm()}
             loading={busy}
             disabled={
-              !document || errors.length > 0 || busy || (target === 'catalog' && !selectedCount)
+              !document || errors.length > 0 || busy || (target === 'catalog' && !hasSelectedItems)
             }
           >
             {copy.confirm}

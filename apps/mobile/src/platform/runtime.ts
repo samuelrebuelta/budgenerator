@@ -3,7 +3,7 @@ import { budgetTotals, formatEuros, formatNumber, generateId } from '@bg/domain'
 /**
  * Web-standard globals that `@bg/domain` relies on (packages/domain/src/runtime-globals.d.ts).
  * Expo's runtime installs `URL`, `URLSearchParams` and `structuredClone`; Hermes ships
- * `TextEncoder`/`TextDecoder` (UTF-8 only; the windows-1252 BC3 import stays on the web).
+ * `TextEncoder`/`TextDecoder` for UTF-8 consumers. The shared BC3 codec decodes independently.
  */
 const REQUIRED_GLOBALS = [
   'structuredClone',

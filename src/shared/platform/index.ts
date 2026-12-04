@@ -6,6 +6,12 @@
 import './connectivity';
 import './offlineStorage';
 
-export { browserConnectivity, pageLifecycle, sessionDraftStorage } from './browser';
+export {
+  browserConnectivity,
+  onPageForeground,
+  pageLifecycle,
+  sessionDraftStorage,
+  setupDraftStorage,
+} from './browser';
 export { canvasLogoNormalizer } from './imageNormalizer';
 export { indexedDbStore } from './indexedDbStore';

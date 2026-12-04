@@ -33,6 +33,13 @@ import {
   scheduleOptions,
 } from './core/config.js';
 import { observe } from './core/observability.js';
+import { paymentError, requireDemoPayments } from './project/paymentContracts.js';
+import {
+  getProjectPayments as getProjectPaymentsHandler,
+  recordProjectPayment as recordProjectPaymentHandler,
+  voidProjectPayment as voidProjectPaymentHandler,
+  type PaymentActor,
+} from './project/payments.js';
 import { applyDataRetention } from './retention/retention.js';
 
 const estimatorLogin = 'Inicia sesión para gestionar el enlace.';
@@ -123,6 +130,33 @@ export const revokePushDevice = onCall(authCallableOptions, (request) =>
     ),
   })),
 );
+
+function paymentCallable(
+  name: string,
+  handler: (actor: PaymentActor, data: unknown) => Promise<unknown>,
+) {
+  return onCall(authCallableOptions, (request) =>
+    observe(name, () => {
+      requireDemoPayments();
+      const uid = requireUid(request);
+      const rawToken = request.auth?.rawToken;
+      if (typeof rawToken !== 'string' || rawToken.trim() === '')
+        throw paymentError(
+          'unauthenticated',
+          'payment_auth_required',
+          'Inicia sesión para continuar.',
+        );
+      return handler({ uid, rawToken }, request.data);
+    }),
+  );
+}
+
+export const getProjectPayments = paymentCallable('getProjectPayments', getProjectPaymentsHandler);
+export const recordProjectPayment = paymentCallable(
+  'recordProjectPayment',
+  recordProjectPaymentHandler,
+);
+export const voidProjectPayment = paymentCallable('voidProjectPayment', voidProjectPaymentHandler);
 
 // RGPD: right of erasure and right of access.
 export const deleteAccount = onCall(accountCallableOptions, (request) =>

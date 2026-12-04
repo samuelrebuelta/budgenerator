@@ -1,6 +1,6 @@
 # budgenerator
 
-Aplicación web para profesionales que preparan presupuestos de servicios y reformas. El proyecto conserva el nombre **budgenerator**. La nueva identidad visual se aplica a acceso, navegación, panel, editores, PDF e instalación PWA.
+Web/PWA para profesionales que preparan presupuestos de servicios y reformas. El repositorio incluye también la [app nativa iOS y Android](apps/mobile/README.md), cuyo estado de entrega se registra en el [plan vigente](docs/plan.md).
 
 Producción: [budgenerator.web.app](https://budgenerator.web.app/). El identificador técnico de Firebase sigue siendo `budgenerator`.
 
@@ -18,7 +18,7 @@ Producción: [budgenerator.web.app](https://budgenerator.web.app/). El identific
 
 ## Stack
 
-React 19, TypeScript 6, Vite 8, Tailwind CSS 4, Zustand 5, Firebase 12 —Auth, Firestore y Hosting—, React Router 7, i18next y jsPDF 4. Tipografías Manrope y Fraunces alojadas con el proyecto. Tests con Vitest, Firebase Emulator Suite y Playwright.
+Web: React 19, TypeScript 6, Vite 8, Tailwind CSS 4, Zustand 5, Firebase 12 —Auth, Firestore y Hosting—, React Router 7 y jsPDF 4. Móvil: Expo, Expo Router y React Native Firebase. Las apps comparten [paquetes del workspace](docs/architecture.md#workspace-y-paquetes-bg-014). Tests con Vitest (web y paquetes), Jest (móvil), Firebase Emulator Suite y Playwright.
 
 Node >=24 y pnpm 10.33.0, fijado mediante `packageManager`.
 
@@ -85,6 +85,8 @@ src/
 ├── features/     Editor de presupuestos, estructura, BC3, cuenta, notificaciones y tour
 ├── entities/     Auth, budget, catalog, construction-document, project, quote-estimator, template, workforce y más
 └── shared/       Tipos, Firebase, cálculos, colas, UI e i18n
+apps/mobile/      Rutas Expo Router, UI y adaptadores nativos
+packages/         Dominio, estado de cliente, repositorios y tokens compartidos
 functions/        Cloud Functions
 scripts/          Build, deploy, hooks de agentes y comprobación de docs
 tests/            Regresión de stores, cálculos, privacidad, worker, reglas y navegador
@@ -96,7 +98,7 @@ docs/             Documentación (ver abajo)
 Estado actual:
 
 - [Plan vigente](docs/plan.md) — Estado y pendientes.
-- [Producto](docs/product.md), [arquitectura](docs/architecture.md), [estado y caché](docs/state-and-cache.md), [Firebase](docs/firebase.md), [PDF](docs/pdf-export.md), [rendimiento](docs/performance.md), [estilos](docs/styles-and-responsive.md) y [pruebas y despliegue](docs/testing.md).
+- [Producto](docs/product.md), [arquitectura](docs/architecture.md), [estado y caché](docs/state-and-cache.md), [Firebase](docs/firebase.md), [PDF](docs/pdf-export.md), [rendimiento](docs/performance.md), [diseño web y nativo](DESIGN.md) y [pruebas y despliegue](docs/testing.md).
 - [Especificaciones](docs/specs/README.md) — Índice con estado de cada spec; plantilla en `docs/specs/_template.md` y planes en `docs/specs/plans/`.
 
 Trazabilidad (no describe el estado actual):

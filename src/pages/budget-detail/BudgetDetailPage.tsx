@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { useParams, useBlocker, useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useParams,
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useNavigation,
+  useOutletContext,
+} from 'react-router-dom';
+import { isSessionCurrent, sessionRevision } from '@bg/app-core/session';
+import { ConfirmedDraftStorageError } from '@bg/app-core/stores/budget';
 import { BudgetStructureButton } from '@/features/budget-structure/BudgetStructureButton';
 import { BudgetHeader } from './components/BudgetHeader';
 import { BudgetEditor } from '@/features/budget-editor/ui/BudgetEditor';
@@ -31,6 +40,8 @@ import {
   PageHeader,
 } from '@/shared/ui';
 import { BudgetSkeleton } from './components/BudgetSkeleton';
+import { LegacyBudgetConsultation } from './components/LegacyBudgetConsultation';
+import { budgetConsultationEnabled } from '@/shared/firebase/legacyBudgetDemo';
 import {
   Trash2,
   Save,
@@ -44,7 +55,7 @@ import {
 import { t } from '@/shared/i18n';
 import { getBudgetSlotsUsed } from '@/shared/lib/utils';
 import { useProjectStore } from '@/entities/project';
-import { usePageNavigation } from '@/shared/ui/page-view-transition';
+import { preservePageReturnTab, usePageNavigation } from '@/shared/ui/page-view-transition';
 import {
   getMemoryResource,
   loadMemoryResource,
@@ -54,22 +65,37 @@ import { reportNetworkUnavailable, useNetworkStore } from '@/shared/model/networ
 
 export function BudgetDetailPage() {
   const { budgetId = 'new' } = useParams<{ budgetId: string }>();
-  return <BudgetDetailContent key={budgetId} budgetId={budgetId} />;
+  const uid = useAuthStore((s) => s.user?.uid);
+  const ready = useOutletContext<boolean>();
+  const canonical = useBudgetStore((state) => state.records.some(({ id }) => id === budgetId));
+  const key = `${uid}:${sessionRevision()}:${budgetId}`;
+  if (budgetConsultationEnabled && budgetId !== 'new' && (!ready || !canonical))
+    return uid ? <LegacyBudgetConsultation key={key} uid={uid} id={budgetId} /> : null;
+  return <BudgetDetailContent key={key} budgetId={budgetId} />;
 }
 function BudgetDetailContent({ budgetId }: { budgetId: string }) {
   const { navigate, navigateBack } = usePageNavigation();
+  const replaceRoute = useNavigate();
   const location = useLocation();
+  const { state: navigationState } = useNavigation();
   const isDraft = budgetId === 'new';
   const leadId = new URLSearchParams(location.search).get('leadId');
+  const draftKey = leadId ? `budget:lead:${leadId}` : 'budget';
   const uid = useAuthStore((s) => s.user?.uid);
   const online = useNetworkStore((s) => s.online);
   const allowDraftNavigation = useRef(false);
+  const saveRoute = useRef<symbol | null>(null);
 
   const setActiveBudget = useBudgetStore((s) => s.setActiveBudget);
   const startDraft = useBudgetStore((s) => s.startDraft);
   const startDraftFromLead = useBudgetStore((s) => s.startDraftFromLead);
   const savingDraft = useBudgetStore((s) => s.savingDraft);
   const [saveError, setSaveError] = useState('');
+  const [storageNotice, setStorageNotice] = useState<{
+    message: string;
+    open: () => void;
+    draft: ReturnType<typeof useBudgetStore.getState>['draft'];
+  } | null>(null);
   const cachedLead =
     uid && leadId
       ? (getMemoryResource<QuoteLead>(`private:${uid}:lead:${leadId}`) ??
@@ -86,7 +112,7 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
   const withdrawBudgetAcceptance = useBudgetStore((s) => s.withdrawBudgetAcceptance);
   const linkProject = useBudgetStore((s) => s.linkProject);
   const convertBudgetToProject = useProjectStore((s) => s.convertBudgetToProject);
-  const draftBudget = useBudgetStore((s) => s.draft);
+  const draftBudget = useBudgetStore((s) => (s.draftKey === draftKey ? s.draft : null));
   const conflict = useBudgetStore((s) => s.conflicts.includes(budgetId));
   const reloadBudget = useBudgetStore((s) => s.reloadBudget);
   const overwriteBudget = useBudgetStore((s) => s.overwriteBudget);
@@ -119,6 +145,14 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
   const dataRefreshVersion = useNetworkStore((s) => s.dataRefreshVersion);
   const readOnlySource = !!activeBudget?.acceptedAt || !!activeBudget?.projectId;
 
+  useLayoutEffect(() => {
+    if (navigationState !== 'idle') return;
+    saveRoute.current = Symbol();
+    return () => {
+      saveRoute.current = null;
+    };
+  }, [location, navigationState]);
+
   // Initialize draft or set active budget
   useEffect(() => {
     if (isDraft) {
@@ -129,7 +163,7 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
           .then((lead) => {
             if (!active) return;
             setLeadContext(lead);
-            if (lead) startDraftFromLead(lead);
+            if (lead) startDraftFromLead(lead, !useUserStore.getState().canCreateBudget());
           })
           .catch((error) => {
             if (
@@ -143,7 +177,7 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
           active = false;
         };
       }
-      startDraft();
+      startDraft(!useUserStore.getState().canCreateBudget());
     } else if (budgetId) {
       setActiveBudget(budgetId);
     }
@@ -210,14 +244,45 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
   }, [isDraft]);
 
   const handleSave = async () => {
+    const route = saveRoute.current;
+    const revision = sessionRevision();
+    const target = useBudgetStore.getState();
+    if (!isDraft || !uid || !route || !target.draft || target.draftKey !== draftKey) return;
+    const isCurrent = () =>
+      saveRoute.current === route &&
+      isSessionCurrent(uid, revision) &&
+      useAuthStore.getState().user?.uid === uid;
+    const replaceConfirmed = (id: string) => {
+      const current = useBudgetStore.getState();
+      if (id && isCurrent() && !current.draft && current.activeBudgetId === id) {
+        const destination = `/budget/${id}`;
+        // Do not defer the replace past the session and route checks above.
+        void replaceRoute(destination, {
+          replace: true,
+          state: preservePageReturnTab(location.state, undefined, destination),
+          viewTransition: false,
+        });
+      }
+    };
     setSaveError('');
+    setStorageNotice(null);
     try {
-      const id = await saveDraft();
-      if (id) navigate(`/budget/${id}`, { replace: true });
+      replaceConfirmed(await saveDraft());
     } catch (e) {
-      setSaveError(
-        e instanceof Error ? e.message : 'No se ha podido guardar. Vuelve a intentarlo.',
-      );
+      if (!isCurrent() || useBudgetStore.getState().draft !== target.draft) return;
+      if (e instanceof ConfirmedDraftStorageError) {
+        setStorageNotice({
+          message: e.message,
+          draft: target.draft,
+          open: () => {
+            if (isCurrent() && e.openBudget()) replaceConfirmed(e.budgetId);
+          },
+        });
+      } else {
+        setSaveError(
+          e instanceof Error ? e.message : 'No se ha podido guardar. Vuelve a intentarlo.',
+        );
+      }
     }
   };
 
@@ -250,7 +315,7 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
   }
   if (!isDraft && !budgetExists) return null;
 
-  if (isDraft && !canCreateBudget()) {
+  if (isDraft && !canCreateBudget() && !draftBudget) {
     return (
       <div className="page-container">
         <PageHeader
@@ -327,6 +392,14 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
           <p className="field-error" role="alert">
             {saveError}
           </p>
+        )}
+        {storageNotice && storageNotice.draft === draftBudget && (
+          <Alert tone="warning" className="mb-4 no-print">
+            <p>{storageNotice.message}</p>
+            <Button className="mt-2" variant="secondary" onClick={storageNotice.open}>
+              Abrir presupuesto guardado
+            </Button>
+          </Alert>
         )}
         {conflict && (
           <Alert
@@ -547,6 +620,8 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
                   {activeBudget && <ExportPdfButton budget={activeBudget} company={profile} />}
                   <ExportBc3Button
                     document={activeRecord?.document}
+                    documentId={activeRecord && `budget/${activeRecord.id}`}
+                    documentRevision={activeRecord?.revision}
                     name={`presupuesto-${activeBudget?.info.budgetNumber || activeBudget?.info.address || 'budgenerator'}`}
                   />
                 </div>
@@ -637,7 +712,7 @@ function BudgetDetailContent({ budgetId }: { budgetId: string }) {
         open={showConvertConfirm}
         onClose={() => setShowConvertConfirm(false)}
         title="¿Convertir en proyecto?"
-        message="Se guardará una copia independiente de esta oferta para seguir el avance. El presupuesto quedará como referencia de solo lectura y liberará una plaza de tu plan."
+        message="Se guardará una copia independiente de esta oferta para seguir el avance. El presupuesto quedará como referencia de solo lectura y el proyecto conservará su plaza en tu plan."
         confirmLabel="Convertir en proyecto"
         variant="primary"
         onConfirm={async () => {

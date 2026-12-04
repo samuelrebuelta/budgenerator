@@ -181,6 +181,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
           <ul className="mt-5 grid gap-3 sm:grid-cols-2" aria-label="Asignaciones del proyecto">
             {project.assignments.map((assignment) => {
               const color = assignment.color ? colorFor(assignment.color) : null;
+              const isCrew = assignment.resourceType === 'crew';
               return (
                 <li
                   key={assignment.id}
@@ -193,17 +194,16 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                         className="mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/75"
                         aria-hidden="true"
                       >
-                        {assignment.resourceType === 'crew' ? (
-                          <UsersRound size={15} />
-                        ) : (
-                          <UserRound size={15} />
-                        )}
+                        {isCrew ? <UsersRound size={15} /> : <UserRound size={15} />}
                       </span>
                       <div className="min-w-0">
-                        <h3 className="truncate text-sm font-semibold">{assignment.label}</h3>
+                        <h3
+                          className={`text-sm font-semibold ${isCrew ? 'wrap-anywhere' : 'truncate'}`}
+                        >
+                          {assignment.label}
+                        </h3>
                         <p className="mt-1 text-xs opacity-80">
-                          {assignment.resourceType === 'crew' ? 'Cuadrilla' : 'Persona'} ·{' '}
-                          {assignment.members.length}{' '}
+                          {isCrew ? 'Cuadrilla' : 'Persona'} · {assignment.members.length}{' '}
                           {assignment.members.length === 1 ? 'integrante' : 'integrantes'}
                         </p>
                         <ul
@@ -213,7 +213,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                           {assignment.members.map((member) => (
                             <li
                               key={member.id}
-                              className="rounded-full bg-white/70 px-2.5 py-1 text-xs"
+                              className={`rounded-full bg-white/70 px-2.5 py-1 text-xs ${isCrew ? 'min-w-0 max-w-full wrap-anywhere' : ''}`}
                             >
                               {member.name}
                             </li>
@@ -248,16 +248,18 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         title="Asignar equipo al proyecto"
+        overlayClassName="grid-cols-1 overflow-x-hidden"
+        panelClassName="min-w-0"
       >
         <div className="flex items-start justify-between gap-4">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-semibold text-ink">Asignar equipo</h2>
             <p className="mt-1 text-sm text-ink-muted">Elige una persona o una cuadrilla activa.</p>
           </div>
           <Button
             type="button"
             variant="ghost"
-            className="-mr-2 -mt-2 min-h-10 rounded-full p-2"
+            className="-mr-2 -mt-2 min-h-10 shrink-0 rounded-full p-2"
             aria-label="Cerrar"
             onClick={() => setDialogOpen(false)}
           >
@@ -275,7 +277,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
             </PageLink>
           </div>
         ) : (
-          <div className="mt-5 max-h-[55vh] space-y-5 overflow-y-auto pr-1">
+          <div className="mt-5 max-h-[55dvh] space-y-5 overflow-x-hidden overflow-y-auto pr-1">
             {activeMembers.length > 0 && (
               <section aria-labelledby="assign-members-title">
                 <h3 id="assign-members-title" className="mb-2 text-sm font-semibold text-ink">
@@ -292,7 +294,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                     );
                     return (
                       <li key={member.id} className="flex items-center justify-between gap-3 p-3">
-                        <div className="min-w-0">
+                        <div className="min-w-0 wrap-anywhere">
                           <span className="text-sm font-medium text-ink">{member.name}</span>
                           {!assigned && assignedCrew && (
                             <p className="mt-0.5 text-xs text-ink-subtle">
@@ -303,6 +305,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                         <Button
                           type="button"
                           variant="secondary"
+                          className="shrink-0"
                           aria-label={
                             !assigned && assignedCrew
                               ? `Incluida en ${assignedCrew.label}`
@@ -351,14 +354,16 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                             aria-hidden="true"
                           />
                           <div className="min-w-0">
-                            <span className="block truncate text-sm font-medium text-ink">
-                              {crew.label}
-                              <span className="ml-2 text-xs font-normal text-ink-subtle">
+                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="min-w-0 basis-full text-sm font-medium wrap-anywhere text-ink sm:basis-auto">
+                                {crew.label}
+                              </span>
+                              <span className="min-w-0 text-xs wrap-anywhere text-ink-subtle">
                                 {count} {count === 1 ? 'integrante activo' : 'integrantes activos'}
                               </span>
-                            </span>
+                            </div>
                             {overlapDescription && (
-                              <span className="mt-0.5 block text-xs text-warning-ink">
+                              <span className="mt-0.5 block text-xs wrap-anywhere text-warning-ink">
                                 {overlapDescription}
                               </span>
                             )}
@@ -367,6 +372,7 @@ export function ProjectTeamAssignments({ project }: ProjectTeamAssignmentsProps)
                         <Button
                           type="button"
                           variant="secondary"
+                          className="shrink-0"
                           aria-label={
                             overlapDescription ? `No disponible: ${overlapDescription}` : undefined
                           }

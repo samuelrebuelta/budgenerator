@@ -3,6 +3,7 @@ export {
   resetBudgetStore,
   useActiveBudget,
   useActiveBudgetRecord,
+  getActiveBudgetRecord,
   useBudgets,
   getBudgetViews,
   setBudgetAuthGetter,
@@ -15,5 +16,11 @@ export {
   type BudgetRecord,
 } from './model/record';
 export { sharedBudgetView } from './model/publicBudget';
-export { fetchSharedBudget, revokeSharedBudget, shareBudget } from './api/firestore';
+export {
+  beginBudgetShare,
+  fetchSharedBudget,
+  readBudgetForShare,
+  revokeSharedBudget,
+  shareBudget,
+} from './api/firestore';
 export type { SharedBudget } from './api/firestore';

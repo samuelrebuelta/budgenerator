@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Alert, Linking, StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { useNavigation, useRouter } from 'expo-router';
+import { isSessionCurrent, sessionRevision, sessionUid } from '@bg/app-core/session';
+import type { BudgetShareScope, BudgetShareTarget } from '@bg/firebase-api/budget';
 import { budgetView, type BudgetRecord } from '@bg/domain/budget/record';
 import { t } from '@bg/domain/i18n';
 import { toUserMessage } from '@bg/domain/lib/errors';
@@ -11,12 +13,16 @@ import {
   useBudgetStore,
   useProfileStore,
   useProjectStore,
+  useTemplateStore,
 } from '../../state/stores';
-import { Button, Card, Notice, Text } from '../../ui';
+import { Button, Card, Notice, Text, TextField } from '../../ui';
 import { EmailVerificationNotice } from '../account/EmailVerificationNotice';
+import { allowMenuMutation } from '../account/menuMutations';
+import { BudgetBc3CopyAction } from '../bc3-export/SavedBc3CopyActions';
 import { allowSavedMutation } from './offline';
 import { shareBudgetPdf } from './pdf';
 import { createPublicLink } from './publicLink';
+import { confirmDraftReplacement, useBudgetConfirmation, type BudgetConfirmation } from './editing';
 
 const isOffline = (error: unknown) =>
   (error as { code?: string } | null)?.code === 'offline/no-connection';
@@ -30,10 +36,23 @@ async function attempt(action: () => Promise<unknown>, onError: (message: string
   }
 }
 
-function confirm(title: string, message: string, label: string, onConfirm: () => void) {
+function confirm(
+  confirmation: BudgetConfirmation,
+  title: string,
+  message: string,
+  label: string,
+  onConfirm: (sameSession: () => boolean) => void,
+  destructive = false,
+) {
   Alert.alert(title, message, [
     { text: t('common.cancel'), style: 'cancel' },
-    { text: label, onPress: onConfirm },
+    {
+      text: label,
+      style: destructive ? 'destructive' : 'default',
+      onPress: () => {
+        if (confirmation.isCurrent()) onConfirm(confirmation.sameSession);
+      },
+    },
   ]);
 }
 
@@ -44,12 +63,26 @@ function confirm(title: string, message: string, label: string, onConfirm: () =>
  * offline with the BG-012 toast) and opens it in the Projects tab (registro BG-014, paso 9).
  */
 export function BudgetActions({ record }: { record: BudgetRecord }) {
+  const router = useRouter();
+  const navigation = useNavigation();
+  const captureConfirmation = useBudgetConfirmation(record.id);
   const company = useProfileStore((state) => state.profile);
   const refreshVerification = useAuthStore((state) => state.refreshVerification);
+  const authUid = useAuthStore((state) => state.user?.uid);
   const [busy, setBusy] = useState<'pdf' | 'link' | 'accept' | 'convert' | null>(null);
   const [error, setError] = useState('');
   const [needsVerification, setNeedsVerification] = useState(false);
-  const [link, setLink] = useState<{ token: string; url: string } | null>(null);
+  const [storedLink, setLink] = useState<{
+    token: string;
+    url: string;
+    scope: BudgetShareScope;
+  } | null>(null);
+  const link =
+    storedLink &&
+    authUid === storedLink.scope.uid &&
+    isSessionCurrent(storedLink.scope.uid, storedLink.scope.sessionRevision)
+      ? storedLink
+      : null;
   const store = useBudgetStore.getState;
 
   const run = (kind: 'pdf' | 'link' | 'accept' | 'convert', action: () => Promise<unknown>) => {
@@ -63,31 +96,51 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
 
   const share = () =>
     run('link', async () => {
-      const result = await createPublicLink(record, company, {
+      const uid = sessionUid();
+      if (!uid) throw new Error('La sesión ha cambiado. Vuelve a preparar el enlace público.');
+      const scope = repositories.budget.beginBudgetShare({
+        uid,
+        sessionRevision: sessionRevision(),
+        documentId: record.id,
+        documentRevision: record.revision,
+      });
+      const target: BudgetShareTarget = {
+        scope,
+        document: record.document,
+        currentRecord: () =>
+          navigation.isFocused()
+            ? store().records.find(({ id }) => id === scope.documentId)
+            : undefined,
+      };
+      const result = await createPublicLink(target, company, {
         refreshVerification,
+        readBudgetForShare: repositories.budget.readBudgetForShare,
         shareBudget: repositories.budget.shareBudget,
       });
+      repositories.budget.readBudgetForShare(target);
       if (result.status === 'unverified') setNeedsVerification(true);
       else {
         setNeedsVerification(false);
-        setLink({ token: result.token, url: result.url });
+        setLink({ token: result.token, url: result.url, scope });
       }
     });
 
   const revoke = () =>
     confirm(
+      captureConfirmation(record.id, true),
       '¿Revocar este enlace?',
       'Dejará de estar disponible para cualquier persona que lo tenga.',
       'Revocar enlace',
-      () =>
+      (sameSession) =>
         void attempt(async () => {
           if (link) await repositories.budget.revokeSharedBudget(link.token);
-          setLink(null);
+          if (sameSession()) setLink(null);
         }, setError),
     );
 
   const accept = () =>
     confirm(
+      captureConfirmation(record.id, true),
       '¿Marcar como aceptado?',
       'El presupuesto quedará bloqueado para edición. Podrás retirar la aceptación mientras no se haya convertido en proyecto.',
       'Marcar como aceptado',
@@ -96,6 +149,7 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
 
   const withdraw = () =>
     confirm(
+      captureConfirmation(record.id, true),
       '¿Retirar la aceptación?',
       'El presupuesto volverá a ser editable y podrás modificar la oferta.',
       'Retirar aceptación',
@@ -104,36 +158,45 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
 
   const convert = () =>
     confirm(
+      captureConfirmation(record.id, true),
       '¿Convertir en proyecto?',
       'Se guardará una copia independiente de esta oferta para seguir el avance. El presupuesto quedará como referencia de solo lectura.',
       'Convertir en proyecto',
-      () => {
+      (sameSession) => {
         if (!allowSavedMutation()) return;
         run('convert', async () => {
           const projectId = await useProjectStore.getState().convertBudgetToProject(record.id);
-          router.push({ pathname: '/projects/[projectId]', params: { projectId } });
+          if (sameSession())
+            router.push({ pathname: '/projects/[projectId]', params: { projectId } });
         });
       },
     );
 
   const remove = () =>
-    Alert.alert(t('budget.deleteConfirmTitle'), t('budget.deleteConfirmMessage'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.delete'),
-        style: 'destructive',
-        onPress: () =>
-          void attempt(async () => {
-            await store().deleteBudget(record.id);
-            router.back();
-          }, setError),
-      },
-    ]);
+    confirm(
+      captureConfirmation(record.id, true),
+      t('budget.deleteConfirmTitle'),
+      t('budget.deleteConfirmMessage'),
+      t('common.delete'),
+      (sameSession) =>
+        void attempt(async () => {
+          await store().deleteBudget(record.id);
+          if (sameSession()) router.back();
+        }, setError),
+      true,
+    );
 
   const copy = () => {
     if (!allowSavedMutation()) return;
-    store().startDraftFromBudget(record.id);
-    router.push({ pathname: '/budgets/[budgetId]', params: { budgetId: 'new' } });
+    const confirmation = captureConfirmation(record.id, true);
+    confirmDraftReplacement(
+      (proof) => {
+        store().startDraftFromBudget(record.id, proof);
+        router.push({ pathname: '/budgets/[budgetId]', params: { budgetId: 'new' } });
+      },
+      setError,
+      confirmation.isCurrent,
+    );
   };
 
   return (
@@ -165,6 +228,7 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
           onPress={share}
           testID="budget-share-link"
         />
+        <BudgetBc3CopyAction record={record} />
         {link ? (
           <View style={styles.link}>
             <Text variant="caption" tone="muted">
@@ -181,6 +245,7 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
           </View>
         ) : null}
       </Card>
+      <SaveTemplateAction record={record} />
       <View style={styles.group}>
         {record.projectId ? (
           <Button
@@ -230,6 +295,86 @@ export function BudgetActions({ record }: { record: BudgetRecord }) {
           />
         ) : null}
       </View>
+    </View>
+  );
+}
+
+function SaveTemplateAction({ record }: { record: BudgetRecord }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    if (saving || !name.trim() || !allowMenuMutation()) return;
+    setSaving(true);
+    setError('');
+    try {
+      await useTemplateStore.getState().createTemplateFrom(record.document, name.trim());
+      setName('');
+      setOpen(false);
+      setSaved(true);
+    } catch (reason) {
+      if (!isOffline(reason))
+        setError(toUserMessage(reason, 'No se ha podido guardar la plantilla.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <View style={styles.group}>
+      {open ? (
+        <>
+          <TextField
+            label="Nombre de la plantilla"
+            value={name}
+            onChangeText={setName}
+            autoCapitalize="sentences"
+            editable={!saving}
+            returnKeyType="done"
+            onSubmitEditing={() => void save()}
+          />
+          {error ? (
+            <Notice plain tone="danger">
+              {error}
+            </Notice>
+          ) : null}
+          <Button
+            label="Guardar plantilla"
+            disabled={!name.trim()}
+            loading={saving}
+            onPress={() => void save()}
+          />
+          <Button
+            label="Cancelar"
+            variant="ghost"
+            disabled={saving}
+            onPress={() => {
+              setOpen(false);
+              setError('');
+            }}
+          />
+        </>
+      ) : (
+        <Button
+          label="Guardar como plantilla"
+          icon="layout"
+          variant="secondary"
+          fullWidth
+          onPress={() => {
+            if (!allowMenuMutation()) return;
+            setSaved(false);
+            setOpen(true);
+          }}
+        />
+      )}
+      {saved ? (
+        <Notice tone="success" title="Plantilla guardada">
+          La encontrarás en Plantillas de presupuestos.
+        </Notice>
+      ) : null}
     </View>
   );
 }

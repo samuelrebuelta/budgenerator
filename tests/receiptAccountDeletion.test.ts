@@ -8,7 +8,10 @@ const handles = vi.hoisted(() => ({
     projectId: 'budgenerator',
     databaseId: '(default)',
     _settings: {} as Record<string, unknown>,
-    doc: vi.fn(() => ({ collection: vi.fn(() => ({ limit: vi.fn() })) })),
+    doc: vi.fn(() => ({
+      collection: vi.fn(() => ({ limit: vi.fn() })),
+      get: vi.fn(async () => ({ exists: false })),
+    })),
     runTransaction: vi.fn(),
     collection: vi.fn(() => {
       throw new Error('ordinary sweep reached');
@@ -193,6 +196,7 @@ describe('existing deleteAccount callable', () => {
       const req = request('ordinary');
       req.data = null;
       await expect(call(req)).rejects.toMatchObject({ code: 'internal' });
+      expect(handles.db.doc).toHaveBeenCalledWith('quoteEstimatorLinks/ordinary');
       expect(handles.db.collection).toHaveBeenCalledWith('publicQuoteTokens');
       expect(handles.db.runTransaction).not.toHaveBeenCalled();
     },

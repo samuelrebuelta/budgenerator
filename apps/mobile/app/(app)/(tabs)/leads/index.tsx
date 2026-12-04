@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { setMemoryResource } from '@bg/app-core/memoryResourceCache';
 import type { QuoteLead } from '@bg/domain/quote-estimator/types';
@@ -20,12 +20,6 @@ import { repositories, useNetworkStore } from '../../../../src/state/stores';
 import { Button, Icon, Notice, Text } from '../../../../src/ui';
 
 const EMPTY: QuoteLead[] = [];
-
-/** Opens a lead; the «no disponible» notice of a previous deep link goes away with it. */
-function openLead(id: string) {
-  router.setParams({ notice: undefined });
-  router.push({ pathname: '/leads/[leadId]', params: { leadId: id } });
-}
 
 function FilterChips({
   filter,
@@ -91,6 +85,7 @@ function StateMessage({
  * Reads go through the shared memory/offline cache, so the last list opens offline.
  */
 export default function LeadsScreen() {
+  const router = useRouter();
   const { uid } = useSession();
   const { notice, leadId } = useLocalSearchParams<{ notice?: string; leadId?: string }>();
   const online = useNetworkStore((state) => state.online);
@@ -115,10 +110,19 @@ export default function LeadsScreen() {
     if (!requested) return;
     router.setParams({ leadId: undefined });
     router.push({ pathname: '/leads/[leadId]', params: { leadId: requested } });
-  }, [leadId]);
+  }, [leadId, router]);
   const entries = useMemo(() => filterLeads(leads, search, filter), [leads, search, filter]);
   const filtered = !!search.trim() || !!filter;
   const error = online ? resource.error : '';
+
+  // The «no disponible» notice of a previous deep link goes away when opening a lead.
+  const openLead = useCallback(
+    (id: string) => {
+      router.setParams({ notice: undefined });
+      router.push({ pathname: '/leads/[leadId]', params: { leadId: id } });
+    },
+    [router],
+  );
 
   const refresh = useCallback(() => {
     if (!online) return;

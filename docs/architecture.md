@@ -2,9 +2,9 @@
 
 Actualizado el 14 de noviembre de 2026 para budgenerator.
 
-## Capas
+## Capas web
 
-`app → pages → features → entities → shared`. Las páginas son entradas por ruta; `features/budget-editor` contiene el editor compartido por presupuesto y plantilla. Los adaptadores de Firebase viven dentro de su entidad. `shared` no importa entidades.
+`app → pages → features → entities → shared`. Las páginas son entradas por ruta; `features/budget-editor` contiene el editor compartido por presupuesto y plantilla. `src/entities/*/api` enlaza los repositorios con el SDK web; sus puertos de plataforma viven en `src/shared/firebase/`. `shared` no importa entidades.
 
 ## Workspace y paquetes (BG-014)
 
@@ -14,10 +14,11 @@ El repositorio es un monorepo pnpm incremental (`pnpm-workspace.yaml` con `packa
 
 - `types/`: contratos de datos (antes `src/shared/types`).
 - `construction-document/`: modelo canónico FIEBDC (antes `entities/construction-document/model`).
+- `bc3/` (`@bg/domain/bc3`): lector y escritor puros sobre `Uint8Array`; las rutas web del códec son reexportaciones. La selección de archivos, la descarga y sus guardas de sesión siguen en web, fuera del dominio.
 - `lib/`: `budgetMath`, `format`, `dateKey`, `charset`, `text`, `errors` (`toUserMessage`, `UserFacingError`), la parte pura de `logoImage` y `utils` sin `cn`; `generateId` usa `globalThis.crypto.randomUUID` o el generador inyectado con `setIdGenerator`.
 - `budget/`, `catalog/`, `project/`, `quote-estimator/`, `workforce/`: los modelos puros de cada entidad (los stores están en `@bg/app-core`). `project/progress` incluye `workItemProgress`.
 - `budget-structure/model`, `notifications/navigation`, `help/helpContent` e `i18n/` (lookup `t()` con `translation.json`).
-- `pdf/budgetDocument`: `buildBudgetDocument` con jsPDF; la carga del logo con `Image`/canvas y la apertura en ventana siguen en `src/shared/lib/pdf.ts`.
+- [`pdf/budgetDocument`](../packages/domain/src/pdf/budgetDocument.ts): `buildBudgetDocument` con jsPDF. La [salida web](../src/shared/lib/pdf.ts) añade la carga del logo con `Image`/canvas y la apertura en ventana; móvil usa la hoja de compartir del sistema. Ver [contrato PDF](pdf-export.md).
 
 Reglas del paquete: sin DOM, Firebase, Zustand, React ni alias `@/` (ESLint lo impide y `tsc -b` lo comprueba con `lib: ES2023`; `src/runtime-globals.d.ts` declara las APIs web estándar que usa: `structuredClone`, `URL`, `TextEncoder`/`TextDecoder` y `crypto.randomUUID`). Los imports relativos llevan `.js` donde Functions los compila con NodeNext. Sus tests puros viven en `packages/domain/tests` y `pnpm test` los ejecuta junto a `tests/`.
 
@@ -29,12 +30,12 @@ Reglas del paquete: sin DOM, Firebase, Zustand, React ni alias `@/` (ESLint lo i
 
 `apps/mobile` (`@bg/mobile`) es la app nativa (BG-014; [README](../apps/mobile/README.md)): Expo SDK 58 con React Native 0.88 y React 19.3 (la web sigue en 19.2: cada importer resuelve su copia), Expo Router, dev client, Hermes y New Architecture. Usa CNG: `ios/` y `android/` los genera `expo prebuild` y no se versionan. `app.config.ts` lee `APP_VARIANT` (`development`, `preview`, `production`) para el nombre, el bundle id (`com.budgenerator.app` con sufijo `.dev`/`.preview`) y los ficheros de Firebase; `eas.json` define los perfiles y canales de EAS con `runtimeVersion` por fingerprint. Estructura (§4.1 del análisis):
 
-- `app/`: rutas de Expo Router. `_layout.tsx` monta los providers (gestos, teclado, sesión y el toast global) tras `src/platform/bootstrap.ts` (generador de UUID y conexión de Firebase); `index.tsx` abre la última tab usada (D8, MMKV del UID; la primera vez, Presupuestos); `(auth)/` tiene `login`, `register` (aceptación versionada de condiciones; los textos legales se abren en la web con el navegador del sistema) y `reset-password`; `(app)/_layout.tsx` es el guard equivalente a `AuthGuard`; `(app)/(tabs)` tiene Presupuestos, Proyectos, Equipo y Solicitudes con `NativeTabs` (Liquid Glass en iOS 26, barra M3 en Android), cada una con su stack, título grande en iOS y el icono de cuenta en la cabecera; `(app)/menu/` es el menú de cuenta (§4.2 del análisis) como `formSheet` en iOS y modal en Android, con «Mi cuenta» y el resto de entradas como placeholder.
+- `app/`: rutas de Expo Router. `_layout.tsx` monta los providers (gestos, teclado, sesión y el toast global) tras `src/platform/bootstrap.ts` (generador de UUID y conexión de Firebase); `index.tsx` abre la última tab usada (D8, MMKV del UID; la primera vez, Presupuestos); `(auth)/` tiene `login`, `register` (aceptación versionada de condiciones; los textos legales se abren en la web con el navegador del sistema) y `reset-password`; `(app)/_layout.tsx` protege la sesión; `(app)/(tabs)/` contiene los stacks de Presupuestos, Proyectos, Equipo y Solicitudes con `NativeTabs`; `(app)/menu/` agrupa empresa, catálogo, plantillas, estimador, cuenta y ayuda en un `formSheet` en iOS y modal en Android.
 - `src/platform/`: `firebase.ts` (RNFB; en `development` conecta los emuladores de `demo-budgenerator` en los puertos de `firebase.json`, sobrescribibles con `EXPO_PUBLIC_FIREBASE_*_EMULATOR_PORT`, y Functions en `europe-southwest1`), `firestoreSdk.ts`, `authSdk.ts` y `functions.ts` (RNFB como puertos de `@bg/firebase-api`), `userStorage.ts` (un MMKV por UID), los adaptadores de `@bg/app-core` (`keyValueStore.ts` con las claves de cada cuenta en su MMKV, `draftStorage.ts`, `connectivity.ts` con NetInfo, `lifecycle.ts`, `imageNormalizer.ts` y `appCore.ts` con `installNativePlatform()`), `sessionReset.ts` (`resetSession`: `terminate` + `clearPersistence` + MMKV del UID + `signOut`, D3), `repositories.ts` (los repositorios de `@bg/firebase-api` con RNFB y la guarda offline), `webLinks.ts` (textos legales en la web), `ids.ts` (`setIdGenerator` con `expo-crypto`) y `runtime.ts` (comprobación de las APIs web que usan `@bg/domain` y jsPDF en Hermes).
 - `src/ui/`: primitivas por plataforma ([Diseño nativo](../apps/mobile/README.md#diseño-nativo): Liquid Glass con `expo-glass-effect` en iOS 26, Material 3 en Android; `useNativeLook`, `GlassSurface`) `Text`, `Button`, `Card`, `ListGroup`/`ListRow`, `Screen`, `TextField`, `Checkbox`, `Notice`, `LoadingScreen`, `Icon` (nombres Feather dibujados con SF Symbols o Material Symbols de `expo-symbols`) y `ToastHost` (toast de `@bg/app-core`, incluido el de BG-012) con `StyleSheet` y `@bg/ui-tokens`; Manrope y Fraunces como TTF estáticos incrustados con el plugin de `expo-font`.
-- `src/features/`: `auth` (marco y comprobaciones de contraseña), `account` (`EmailVerificationNotice`) y `legal` (`LegalLinks`).
-- `src/navigation/`: tabs y su orden, última tab por UID (`lastTab.ts`), entradas del menú y opciones de cabecera.
-- `src/state/`: `bindStore` y `stores.ts`, que instala los adaptadores nativos y crea los ocho stores de `@bg/app-core` y el coordinador de sesión con los repositorios RNFB (equivalente a `src/entities/*/model/store.ts` y `src/app/session.ts` de la web).
+- `src/features/`: componentes y lógica de flujos nativos; las rutas componen las features y las primitivas, sin importar la UI web.
+- `src/navigation/`: tabs y su orden, última tab por UID (`lastTab.ts`), entradas del menú y opciones de cabecera. Para diseño, abre el [mapa web y nativo](../DESIGN.md).
+- [`src/state/stores.ts`](../apps/mobile/src/state/stores.ts): punto de composición nativo. Instala los adaptadores de plataforma, obtiene los repositorios RNFB de `src/platform/repositories.ts` y los inyecta en los stores y el coordinador de `@bg/app-core`; `bindStore` adapta los stores a React. En web, la composición equivalente está en `src/entities/*/model/store.ts` y `src/app/session.ts`.
 - `src/session/`: `SessionProvider` (una suscripción de Auth, comprobación D3 y `loadSession`/`resetSession` del coordinador) y `deviceSession.ts`: guarda el UID cuyos datos tiene el dispositivo; si la siguiente sesión es de otra cuenta, o no hay ninguna, borra la anterior con `resetSession` antes de cargar; el cierre de sesión vacía la `WriteQueue`, reinicia los stores y ejecuta `resetSession`.
 
 Metro resuelve los paquetes del workspace por sus `exports` a TypeScript fuente; `metro.config.js` reintenta sin extensión los imports relativos `.js` del dominio (estilo NodeNext), y Jest hace lo mismo con `moduleNameMapper`.

@@ -83,9 +83,19 @@ export interface FiebdcConcept {
   /** Literal unit. Free text; known units only drive labels and the estimator. */
   unit: string;
   summary: string;
-  /** One price per header label. The first one is the sale price used by the app. */
+  /** Public prices, with the sale price first. Legacy documents may still contain raw columns. */
   prices: DecimalText[];
   dates: string[];
+  /** Local public labels certified by the reader or an explicit price entry; [] is unlabelled. */
+  priceLabels?: string[];
+  /** Private evidence captured at the reader or an explicit edit, never inferred on copy. */
+  priceEvidence?: {
+    origin: 'bc3' | 'manual';
+    prices: DecimalText[];
+    labels: string[];
+    column?: number;
+    monetary: Pick<FiebdcSettings, 'currency' | 'decimals'>;
+  };
   /** TIPO field (0 unclassified, 1 labour, 2 machinery, 3 material…). */
   type: string;
   /** ~T long description. */
@@ -94,6 +104,8 @@ export interface FiebdcConcept {
   decomposition: FiebdcDecompositionLine[];
   /** BudGenerator private extension: internal unit cost. Never exported or shared. */
   cost?: DecimalText;
+  /** Labelled private source columns; never exported or shared. */
+  privatePrices?: { label: string; price: DecimalText; date?: string }[];
   /** BudGenerator private extension: catalog origin of a copied concept. */
   source?: { catalogConceptId?: string; catalogChapterId?: string };
 }

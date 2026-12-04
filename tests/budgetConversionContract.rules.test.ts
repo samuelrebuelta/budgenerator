@@ -22,7 +22,7 @@ import {
 } from '../src/entities/construction-document/api/storage';
 import { contentOf, encodeContent } from '../src/entities/construction-document/model';
 import { createBudgetAcceptanceApi } from '../src/entities/budget/api/acceptance';
-import legacy from './fixtures/legacyBudget.json';
+import legacy from '../packages/domain/tests/fixtures/legacyBudget.json';
 import { rulesFirestore, sampleDocument, seedBudget, storedRoot, user } from './fixtures';
 
 let env: RulesTestEnvironment;
