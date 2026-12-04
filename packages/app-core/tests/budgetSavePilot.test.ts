@@ -57,7 +57,7 @@ it('el aviso de un piloto bloqueado lleva solo el código de diagnóstico', asyn
   const { state, createBudget } = blockedPilot('script');
   state().startDraft();
   await expect(state().saveDraft()).rejects.toThrow(
-    'Esta compilación de prueba no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo. (código: script)',
+    'Esta versión de la app no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo. (código: script)',
   );
   expect(createBudget).not.toHaveBeenCalled();
 });

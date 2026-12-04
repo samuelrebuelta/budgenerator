@@ -23,9 +23,12 @@ function fail(message) {
 }
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 
+// `<uid>` writes a pilot descriptor for one account; `--all` a release descriptor for every account.
 const [uid, output, ...extra] = process.argv.slice(2);
-if (!uid || !output || extra.length) fail('indica el UID sintético y una ruta de salida nueva.');
-if (!UID.test(uid)) fail('el UID no tiene el formato de Firebase Auth sin tenant.');
+if (!uid || !output || extra.length)
+  fail('indica el UID sintético (o --all) y una ruta de salida nueva.');
+const forAll = uid === '--all';
+if (!forAll && !UID.test(uid)) fail('el UID no tiene el formato de Firebase Auth sin tenant.');
 const target = resolve(output);
 const inside = relative(root, target);
 if (!isAbsolute(output) || (!inside.startsWith('..') && !isAbsolute(inside)))
@@ -73,6 +76,10 @@ const activeSha = createHash('sha256').update(files[0].content, 'utf8').digest('
 if (activeSha !== rulesSha)
   fail(`las Rules activas (${activeSha}) no coinciden con las del checkout (${rulesSha}).`);
 
-const descriptor = { version: 1, uid, firebaseProjectId: PROJECT, sourceSha, rulesSha };
+const descriptor = forAll
+  ? { version: 2, audience: 'all', firebaseProjectId: PROJECT, sourceSha, rulesSha }
+  : { version: 1, uid, firebaseProjectId: PROJECT, sourceSha, rulesSha };
 writeFileSync(target, `${JSON.stringify(descriptor)}\n`, { flag: 'wx', mode: 0o600 });
-console.log(`BG018 preflight: descriptor escrito para ${sourceSha} con Rules ${rulesSha}.`);
+console.log(
+  `BG018 preflight: descriptor ${forAll ? 'de release (todas las cuentas)' : 'de piloto'} escrito para ${sourceSha} con Rules ${rulesSha}.`,
+);

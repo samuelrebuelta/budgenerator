@@ -331,7 +331,7 @@ const DRAFT_PENDING_LIMIT =
 const DRAFT_COPY_CONFLICT =
   'No se pudo cotejar la copia local del borrador. Conservamos ambas copias sin sobrescribirlas.';
 const ORDINARY_CREATION_BLOCKED =
-  'Esta compilación de prueba no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo.';
+  'Esta versión de la app no puede guardar presupuestos nuevos. El borrador sigue en el dispositivo.';
 
 /** The server committed the budget; only verifying or clearing the local copy failed. */
 export class ConfirmedDraftStorageError extends UserFacingError {

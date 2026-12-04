@@ -27,6 +27,15 @@ describe('BG-018 piloto de Guardar', () => {
     expect(Object.isFrozen(parseSavePilot(valid))).toBe(true);
   });
 
+  it('acepta el descriptor de release para todas las cuentas', () => {
+    const release = { ...valid, uid: undefined, version: 2, audience: 'all' };
+    delete release.uid;
+    expect(parseSavePilot(release)).toEqual(release);
+    expect(parseSavePilot({ ...release, audience: 'some' })).toBe('invalid');
+    expect(parseSavePilot({ ...release, uid: valid.uid })).toBe('invalid');
+    expect(parseSavePilot({ ...valid, version: 2 })).toBe('invalid');
+  });
+
   it.each([
     ['nulo', null],
     ['lista', [valid]],
@@ -97,44 +106,65 @@ describe('BG-018 cuenta admitida por un build piloto', () => {
     expect(firebase.savePilotUid()).toBe(valid.uid);
   });
 
-  it('el Release empaquetado de producción abre el piloto después de initFirebase', () => {
-    const dev = (globalThis as { __DEV__?: boolean }).__DEV__;
-    (globalThis as { __DEV__?: boolean }).__DEV__ = false;
-    try {
-      jest.isolateModules(() => {
-        jest.doMock('expo-constants', () => ({
-          __esModule: true,
-          default: {
-            expoConfig: {
-              updates: { enabled: false },
-              extra: { appVariant: 'production', bg018SavePilot: valid },
+  const release = {
+    version: 2,
+    audience: 'all',
+    firebaseProjectId: 'budgenerator',
+    sourceSha: valid.sourceSha,
+    rulesSha: valid.rulesSha,
+  };
+
+  it.each([
+    ['el piloto', valid, valid.uid],
+    ['la release para todas las cuentas', release, null],
+  ])(
+    'el Release empaquetado de producción abre %s después de initFirebase',
+    (_l, descriptor, uid) => {
+      const dev = (globalThis as { __DEV__?: boolean }).__DEV__;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+      try {
+        jest.isolateModules(() => {
+          jest.doMock('expo-constants', () => ({
+            __esModule: true,
+            default: {
+              expoConfig: {
+                updates: { enabled: false },
+                extra: { appVariant: 'production', bg018SavePilot: descriptor },
+              },
             },
-          },
-        }));
+          }));
+          jest.doMock('@react-native-firebase/app', () => ({
+            getApp: () => ({ options: { projectId: 'budgenerator' } }),
+          }));
+          const rn = require('react-native') as typeof import('react-native');
+          jest.replaceProperty(rn.Platform, 'OS', 'android');
+          jest.spyOn(rn.TurboModuleRegistry, 'get').mockReturnValue({
+            getConstants: () => ({ scriptURL: 'assets://index.android.bundle' }),
+          } as never);
+          const firebase = require('../src/platform/firebase') as Firebase;
+          // Platform and the native registry are this isolated registry's: assert inside it.
+          expect(firebase.savePilotRuntimeFailure()).toBeNull();
+          firebase.initFirebase();
+          expect(firebase.savePilotRuntimeFailure()).toBeNull();
+          expect(firebase.ordinaryCreationMode()).toBe('pilot');
+          expect(firebase.savePilotUid()).toBe(uid);
+          expect(firebase.hasSaveDescriptor()).toBe(true);
+        });
+      } finally {
+        (globalThis as { __DEV__?: boolean }).__DEV__ = dev;
+        // Back to the global mock of tests/setup.ts for the following tests.
         jest.doMock('@react-native-firebase/app', () => ({
-          getApp: () => ({ options: { projectId: 'budgenerator' } }),
+          getApp: () => ({ options: { projectId: 'demo-budgenerator' } }),
         }));
-        const rn = require('react-native') as typeof import('react-native');
-        jest.replaceProperty(rn.Platform, 'OS', 'android');
-        jest.spyOn(rn.TurboModuleRegistry, 'get').mockReturnValue({
-          getConstants: () => ({ scriptURL: 'assets://index.android.bundle' }),
-        } as never);
-        const firebase = require('../src/platform/firebase') as Firebase;
-        // Platform and the native registry are this isolated registry's: assert inside it.
-        expect(firebase.savePilotRuntimeFailure()).toBeNull();
-        firebase.initFirebase();
-        expect(firebase.savePilotRuntimeFailure()).toBeNull();
-        expect(firebase.ordinaryCreationMode()).toBe('pilot');
-        expect(firebase.savePilotUid()).toBe(valid.uid);
-      });
-    } finally {
-      (globalThis as { __DEV__?: boolean }).__DEV__ = dev;
-      // Back to the global mock of tests/setup.ts for the following tests.
-      jest.doMock('@react-native-firebase/app', () => ({
-        getApp: () => ({ options: { projectId: 'demo-budgenerator' } }),
-      }));
-      jest.restoreAllMocks();
-    }
+        jest.restoreAllMocks();
+      }
+    },
+  );
+
+  it('una release bloqueada por su runtime no restringe cuentas pero rechaza Guardar', () => {
+    const firebase = withPilot(release);
+    expect(firebase.ordinaryCreationMode()).toBe('blocked');
+    expect(firebase.savePilotUid()).toBeNull();
   });
 
   it('un descriptor ilegible no admite ninguna cuenta', () => {

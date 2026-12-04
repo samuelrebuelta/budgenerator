@@ -7,7 +7,7 @@ import Constants from 'expo-constants';
 import { isStarterDemoEnvironment } from '@bg/domain/catalog/starter/releaseEnvironment';
 import { isLocalSetupEmulator, type StarterRelease } from '../../setup-release.cjs';
 import { appVariant } from './variant';
-import { parseSavePilot, type SavePilot } from './savePilot';
+import { parseSavePilot, type SavePilot, type SaveRelease } from './savePilot';
 
 /** Callables live in Madrid, as on the web (`src/shared/firebase/functions.ts`). */
 export const FUNCTIONS_REGION = 'europe-southwest1';
@@ -69,7 +69,7 @@ export function isLocalBc3ImportEnabled() {
 }
 
 /** Descriptor embedded by `BG018_SAVE_PILOT`; see `bg018-save-pilot.cjs`. */
-export function savePilot(): SavePilot | 'invalid' | undefined {
+export function savePilot(): SavePilot | SaveRelease | 'invalid' | undefined {
   return parseSavePilot(Constants.expoConfig?.extra?.bg018SavePilot);
 }
 
@@ -114,15 +114,22 @@ export function ordinaryCreationMode(): 'off' | 'demo' | 'pilot' | 'blocked' {
 }
 
 /**
- * Only account a save pilot build admits; `null` when no pilot is configured. The restriction holds
- * even when the pilot is `blocked` (Guardar refused): a pilot binary never opens to other accounts.
- * An unreadable descriptor names no account, so `''` matches none and every account is foreign.
+ * Only account a save pilot build admits; `null` when no pilot restricts accounts (none configured
+ * or a release build for every account). The restriction holds even when the pilot is `blocked`
+ * (Guardar refused): a pilot binary never opens to other accounts. An unreadable descriptor names
+ * no account, so `''` matches none and every account is foreign.
  */
 export function savePilotUid(): string | null {
   if (isDemoOrdinaryBudgetCreation()) return null;
   const pilot = savePilot();
   if (pilot === undefined) return null;
-  return pilot === 'invalid' ? '' : pilot.uid;
+  if (pilot === 'invalid') return '';
+  return pilot.version === 1 ? pilot.uid : null;
+}
+
+/** A pilot or release descriptor is embedded: Guardar runs only for default-tenant accounts. */
+export function hasSaveDescriptor(): boolean {
+  return !isDemoOrdinaryBudgetCreation() && savePilot() !== undefined;
 }
 
 export function isOrdinaryBudgetCreationEnabled() {

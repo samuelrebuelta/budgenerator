@@ -35,6 +35,7 @@ import {
   ordinaryCreationMode,
   savePilotBlockReason,
   savePilotUid,
+  hasSaveDescriptor,
 } from '../platform/firebase';
 import { isBudgetConsultationDemo } from '../platform/legacyBudgetDemo';
 import { clearSetupDraft, setupDraftStorage } from '../platform/draftStorage';
@@ -138,12 +139,13 @@ const budget = createBudgetStore({
           const admitted = nativeSessionAuthority.captureAdmission(uid);
           const notWiping = captureDeviceWipeGuard();
           const pilotUid = savePilotUid();
+          const defaultTenantOnly = hasSaveDescriptor();
           return () =>
             admitted() &&
             notWiping() &&
             (pilotUid === null || pilotUid === uid) &&
             getAuth().currentUser?.uid === uid &&
-            (pilotUid === null || getAuth().currentUser?.tenantId === null);
+            (!defaultTenantOnly || getAuth().currentUser?.tenantId === null);
         },
         acknowledgeBudgetCreation: user.store.getState().acknowledgeBudgetCreation,
         inspect: repositories.budget.inspectOrdinaryBudgetCreation,
